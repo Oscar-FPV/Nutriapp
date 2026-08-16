@@ -1,0 +1,17 @@
+{
+  "name": "Nutri — repas & courses",
+  "short_name": "Nutri",
+  "description": "Planification des repas de la semaine, recettes, macros et liste de courses.",
+  "start_url": "./index.html#/semaine",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f4f1",
+  "theme_color": "#2f9e63",
+  "lang": "fr",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

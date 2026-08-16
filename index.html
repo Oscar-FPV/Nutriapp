@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Nutri">
+<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101210" media="(prefers-color-scheme: dark)">
+<meta name="description" content="Suivi de repas, recettes, macros et liste de courses.">
+<title>Nutri</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header id="topbar">
+  <div class="tb-side" id="tb-left"></div>
+  <h1 class="tb-title" id="tb-title">Nutri</h1>
+  <div class="tb-side tb-right" id="tb-right"></div>
+</header>
+
+<main id="view" tabindex="-1"></main>
+
+<nav id="tabbar">
+  <a class="tab" href="#/semaine" data-tab="semaine">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+    <span>Semaine</span>
+  </a>
+  <a class="tab" href="#/recettes" data-tab="recettes">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 9h6M9 13h6"/></svg>
+    <span>Recettes</span>
+  </a>
+  <a class="tab" href="#/courses" data-tab="courses">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h13l-1.4 9.3a2 2 0 0 1-2 1.7H9.4a2 2 0 0 1-2-1.7L6 7z"/><path d="M6 7 5 3H3"/><path d="M9.5 21h.01M16.5 21h.01"/></svg>
+    <span>Courses</span>
+  </a>
+  <a class="tab" href="#/reglages" data-tab="reglages">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.2M12 18.8V21M21 12h-2.2M5.2 12H3M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6M18.4 18.4l-1.6-1.6M7.2 7.2 5.6 5.6"/></svg>
+    <span>Réglages</span>
+  </a>
+</nav>
+
+<div id="sheet-root"></div>
+
+<script src="js/seed.js"></script>
+<script src="js/store.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
