@@ -16,7 +16,42 @@ dans le navigateur du téléphone.
   identiques additionnés, regroupés par rayon, cases à cocher persistantes,
   ajout d'articles libres, copie de la liste en texte.
 - **Réglages** — gestion des ingrédients (base pré-remplie d'environ 150 aliments),
-  export / import d'une sauvegarde JSON, remise à zéro.
+  synchronisation entre appareils, export / import d'une sauvegarde JSON, remise à zéro.
+
+## Synchronisation entre deux téléphones
+
+Optionnelle et désactivée par défaut. Elle utilise un **gist secret** du compte
+GitHub comme point de rendez-vous : aucun serveur à maintenir, aucun compte
+supplémentaire.
+
+**Mise en route**, à faire sur chaque téléphone :
+
+1. Créer un jeton d'accès personnel sur
+   [github.com/settings/tokens/new](https://github.com/settings/tokens/new?scopes=gist&description=Nutri%20sync)
+   avec la **seule** permission `gist`.
+2. Dans l'app : **Réglages → Synchroniser avec un autre téléphone**, coller le jeton.
+
+Le premier appareil crée le gist, le second le retrouve automatiquement et
+fusionne les deux jeux de données.
+
+**Ce qui se passe ensuite** : synchronisation à l'ouverture de l'app, au retour au
+premier plan, et quelques secondes après chaque modification. Un bouton
+« Synchroniser maintenant » reste disponible.
+
+**Règles de fusion** — chaque élément porte la date de sa dernière modification,
+et le plus récent gagne :
+
+| Élément | Granularité |
+|---|---|
+| Recette, ingrédient | par élément (une suppression reste une suppression) |
+| Planning | par créneau (jour × repas) — deux téléphones peuvent remplir des jours différents de la même semaine sans se marcher dessus |
+| Liste de courses | par semaine |
+
+**Sécurité** — le jeton est rangé à part (clé `nutri.sync.v1`) : il n'apparaît ni
+dans le gist, ni dans les sauvegardes exportées. Il ne donne accès qu'aux gists
+du compte, rien d'autre. En cas de perte d'un téléphone, révoquer le jeton depuis
+github.com/settings/tokens suffit. « Déconnecter cet appareil » efface le jeton
+local sans toucher aux données.
 
 ## Mise en ligne sur GitHub Pages
 
@@ -62,7 +97,17 @@ worker remplacera alors sa version en cache.
 index.html      coquille de l'app (barre du haut, vue, barre d'onglets)
 styles.css      thème clair/sombre, composants
 js/seed.js      base d'ingrédients pré-remplie (modifiable à la main)
-js/store.js     état, persistance, calculs de macros et de courses
+js/store.js     état, persistance, calculs de macros et de courses, fusion
+js/sync.js      synchronisation via gist GitHub
 js/app.js       routeur, pages, feuilles modales, interactions
 sw.js           cache hors-ligne
 ```
+
+## Développement local
+
+```bash
+python .claude/devserver.py
+```
+
+Sert le dossier sur http://localhost:8777 sans cache HTTP, pour que chaque
+rechargement prenne bien la dernière version des fichiers.

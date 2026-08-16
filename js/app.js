@@ -204,7 +204,7 @@
 
   function pageRecettes() {
     const q = recipeQuery.trim().toLowerCase();
-    const list = Store.state.recipes
+    const list = Store.recipes()
       .filter(r => !q || r.name.toLowerCase().includes(q))
       .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 
@@ -213,7 +213,7 @@
       'value="' + esc(recipeQuery) + '" data-act="recipe-search" autocomplete="off">' +
       '</div>';
 
-    if (!Store.state.recipes.length) {
+    if (!Store.recipes().length) {
       html += '<div class="card"><div class="empty">' +
         '<h3>Aucune recette</h3>' +
         '<p>Crée ta première recette : ingrédients, quantités et préparation. Les macros se calculent toutes seules.</p>' +
@@ -446,11 +446,50 @@
 
   /* ============================ page : réglages ============================ */
 
+  function relTime(ts) {
+    if (!ts) return 'jamais';
+    const s = Math.round((Date.now() - ts) / 1000);
+    if (s < 60) return 'à l\'instant';
+    if (s < 3600) return 'il y a ' + Math.round(s / 60) + ' min';
+    if (s < 86400) return 'il y a ' + Math.round(s / 3600) + ' h';
+    return 'le ' + fmtDate(new Date(ts), { day: 'numeric', month: 'short' });
+  }
+
+  function syncSection() {
+    if (!Sync.enabled) {
+      return '<div class="section-title">Synchronisation</div><div class="card list">' +
+        '<button class="row" data-act="sync-setup"><span class="grow">' +
+          '<span class="title">Synchroniser avec un autre téléphone</span>' +
+          '<span class="sub">Désactivée — les données restent sur cet appareil</span></span>' +
+          '<span class="chev">›</span></button></div>';
+    }
+
+    const st = Sync.status;
+    const line = st === 'syncing' ? 'Synchronisation en cours…'
+      : st === 'error' ? 'Échec : ' + Sync.lastError
+      : 'Dernière synchro ' + relTime(Sync.lastSyncAt);
+
+    return '<div class="section-title">Synchronisation</div><div class="card list">' +
+      '<div class="row static"><span class="grow">' +
+        '<span class="title">' + (st === 'error' ? '⚠︎ ' : '✓ ') + 'Active' +
+        '</span><span class="sub" id="sync-line">' + esc(line) + '</span></span>' +
+        '<span class="pill">' + esc(Sync.login || 'GitHub') + '</span></div>' +
+      '<button class="row" data-act="sync-now"><span class="grow">' +
+        '<span class="title" style="color:var(--accent)">Synchroniser maintenant</span></span></button>' +
+      '<button class="row" data-act="sync-manage"><span class="grow">' +
+        '<span class="title">Gérer la synchronisation</span>' +
+        '<span class="sub">Gist privé · ' + esc(String(Sync.gistId).slice(0, 10)) + '…</span></span>' +
+        '<span class="chev">›</span></button>' +
+      '</div>';
+  }
+
   function pageReglages() {
     const s = Store.state;
     const weeks = Object.keys(s.weeks).filter(k => Store.hasWeekContent(k)).length;
 
-    let html = '<div class="section-title">Données</div><div class="card list">' +
+    let html = syncSection();
+
+    html += '<div class="section-title">Données</div><div class="card list">' +
       '<button class="row" data-act="goto-ingredients"><span class="grow">' +
         '<span class="title">Ingrédients</span>' +
         '<span class="sub">' + s.ingredients.length + ' ingrédients · macros pour 100 g/ml</span></span>' +
@@ -494,7 +533,7 @@
 
   function pageIngredients() {
     const q = ingQuery.trim().toLowerCase();
-    const list = Store.state.ingredients
+    const list = Store.ingredients()
       .filter(i => !q || i.name.toLowerCase().includes(q))
       .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 
@@ -563,12 +602,12 @@
     pickerQuery = '';
     const render = function () {
       const q = pickerQuery.trim().toLowerCase();
-      const list = Store.state.recipes
+      const list = Store.recipes()
         .filter(r => !q || r.name.toLowerCase().includes(q))
         .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
       let h = '<div class="search-wrap"><input class="search" type="search" placeholder="Rechercher" ' +
         'value="' + esc(pickerQuery) + '" data-act="picker-search" autocomplete="off"></div>';
-      if (!Store.state.recipes.length) {
+      if (!Store.recipes().length) {
         h += '<div class="empty"><h3>Aucune recette</h3><p>Crée d\'abord une recette dans l\'onglet Recettes.</p></div>';
         return h;
       }
@@ -625,7 +664,7 @@
     ingPickQuery = '';
     const render = function () {
       const q = ingPickQuery.trim().toLowerCase();
-      const list = Store.state.ingredients
+      const list = Store.ingredients()
         .filter(i => !q || i.name.toLowerCase().includes(q))
         .sort((a, b) => a.name.localeCompare(b.name, 'fr'))
         .slice(0, 60);
@@ -701,6 +740,63 @@
     });
   }
 
+  /* --- configuration de la synchronisation --- */
+
+  function openSyncSetup() {
+    openSheet({
+      title: 'Synchroniser deux téléphones',
+      render: function () {
+        return '<div class="hint" style="padding-bottom:14px">' +
+            'Tes recettes et ton planning seront rangés dans un <b>gist secret</b> de ton compte GitHub, ' +
+            'et les deux téléphones s\'y retrouveront automatiquement. Rien n\'est publié : un gist secret ' +
+            'n\'est visible que par toi.' +
+          '</div>' +
+          '<div class="card"><div class="field">' +
+            '<label>1. Crée un jeton d\'accès</label>' +
+            '<a class="btn block" href="' + Sync.tokenUrl + '" target="_blank" rel="noopener">Ouvrir GitHub ↗</a>' +
+            '<div class="hint" style="padding:8px 0 0">Sur la page GitHub : laisse la case <b>gist</b> cochée ' +
+            '(c\'est la seule permission demandée), choisis une expiration, puis <b>Generate token</b>. ' +
+            'Copie le jeton qui commence par <code>ghp_</code>.</div>' +
+          '</div></div>' +
+          '<div class="card"><div class="field">' +
+            '<label>2. Colle le jeton ici</label>' +
+            '<input type="password" id="sync-token" placeholder="ghp_…" autocomplete="off" ' +
+              'autocapitalize="none" autocorrect="off" spellcheck="false">' +
+          '</div></div>' +
+          '<button class="btn primary block" data-act="sync-connect">Connecter cet appareil</button>' +
+          '<div class="hint" style="padding-top:12px">Sur le deuxième téléphone, refais exactement la même ' +
+            'manipulation avec le même jeton : l\'app retrouvera toute seule le gist existant et fusionnera ' +
+            'les données des deux appareils.</div>';
+      },
+      onRender: function (body) {
+        const inp = body.querySelector('#sync-token');
+        if (inp) setTimeout(() => inp.focus(), 120);
+      }
+    });
+  }
+
+  function openSyncManage() {
+    openSheet({
+      title: 'Synchronisation',
+      render: function () {
+        return '<div class="card list">' +
+            '<div class="row static"><span class="grow"><span class="title">Compte</span>' +
+              '<span class="sub">' + esc(Sync.login || '—') + '</span></span></div>' +
+            '<div class="row static"><span class="grow"><span class="title">Dernière synchro</span>' +
+              '<span class="sub">' + esc(relTime(Sync.lastSyncAt)) + '</span></span></div>' +
+            (Sync.lastError ? '<div class="row static"><span class="grow"><span class="title">Dernière erreur</span>' +
+              '<span class="sub">' + esc(Sync.lastError) + '</span></span></div>' : '') +
+          '</div>' +
+          '<a class="btn block" href="' + Sync.gistUrl + '" target="_blank" rel="noopener">Voir le gist sur GitHub ↗</a>' +
+          '<button class="btn block" data-act="sync-now" style="margin-top:8px">Synchroniser maintenant</button>' +
+          '<button class="btn block danger" data-act="sync-disconnect" style="margin-top:8px">Déconnecter cet appareil</button>' +
+          '<div class="hint" style="padding-top:12px">La déconnexion efface seulement le jeton stocké sur ce ' +
+            'téléphone. Tes données locales et le gist restent intacts. Si tu perds un téléphone, révoque le ' +
+            'jeton depuis github.com/settings/tokens.</div>';
+      }
+    });
+  }
+
   /* ============================ actions ============================ */
 
   document.addEventListener('click', function (e) {
@@ -739,6 +835,7 @@
         if (!src) { alert('La semaine précédente est vide.'); break; }
         if (Store.hasWeekContent(currentWeek) && !confirmAsk('Remplacer le contenu de cette semaine ?')) break;
         Store.state.weeks[currentWeek] = JSON.parse(JSON.stringify(src));
+        Store.touchWeek(currentWeek);
         Store.save(); closeSheet(); render();
         break;
       }
@@ -747,6 +844,7 @@
         const nk = Store.shiftWeek(currentWeek, 1);
         if (Store.hasWeekContent(nk) && !confirmAsk('La semaine suivante contient déjà des repas. La remplacer ?')) break;
         Store.state.weeks[nk] = JSON.parse(JSON.stringify(Store.week(currentWeek)));
+        Store.touchWeek(nk);
         Store.save(); closeSheet();
         currentWeek = nk; go('#/semaine'); render();
         break;
@@ -756,6 +854,7 @@
         if (!confirmAsk('Vider tous les repas de ' + weekLabel(currentWeek) + ' ?')) break;
         Store.state.weeks[currentWeek] = Store.emptyWeek();
         Store.state.shopping[currentWeek] = { checked: {}, extras: [] };
+        Store.touchWeek(currentWeek); Store.touchShopping(currentWeek);
         Store.save(); closeSheet(); render();
         break;
 
@@ -765,6 +864,7 @@
       case 'pick-recipe': {
         const w = Store.week(currentWeek);
         w[dayKey][mealKey].push({ rid: id, port: 1 });
+        Store.touchSlot(currentWeek, dayKey, mealKey);
         Store.save(); closeSheet(); render();
         break;
       }
@@ -776,6 +876,7 @@
         if (!entry) break;
         let p = (Number(entry.port) || 1) + (act === 'port-plus' ? 0.5 : -0.5);
         entry.port = Math.max(0.5, Math.round(p * 2) / 2);
+        Store.touchSlot(currentWeek, dayKey, mealKey);
         Store.save();
         if (sheetCtl) sheetCtl.refresh();
         break;
@@ -784,6 +885,7 @@
       case 'meal-remove': {
         const w = Store.week(currentWeek);
         w[dayKey][mealKey].splice(i, 1);
+        Store.touchSlot(currentWeek, dayKey, mealKey);
         Store.save(); closeSheet(); render();
         break;
       }
@@ -813,6 +915,7 @@
         const copy = JSON.parse(JSON.stringify(rec));
         copy.id = Store.uid('rec');
         copy.name = rec.name + ' (copie)';
+        Store.touch(copy);
         Store.state.recipes.push(copy);
         Store.save();
         go('#/recette/' + copy.id);
@@ -823,12 +926,17 @@
         const rec = Store.recipe(id);
         if (!rec) break;
         if (!confirmAsk('Supprimer « ' + rec.name + ' » ? Elle sera aussi retirée des plannings.')) break;
-        Store.state.recipes = Store.state.recipes.filter(r => r.id !== id);
+        Store.deleteRecipe(id);
         Object.keys(Store.state.weeks).forEach(wkKey => {
           const w = Store.state.weeks[wkKey];
+          let touched = false;
           DAYS.forEach(([dk]) => MEALS.forEach(([mk]) => {
-            if (w[dk] && w[dk][mk]) w[dk][mk] = w[dk][mk].filter(en => en.rid !== id);
+            if (w[dk] && w[dk][mk] && w[dk][mk].some(en => en.rid === id)) {
+              w[dk][mk] = w[dk][mk].filter(en => en.rid !== id);
+              touched = true;
+            }
           }));
+          if (touched) Store.touchWeek(wkKey);
         });
         Store.save();
         go('#/recettes');
@@ -858,6 +966,7 @@
       case 'plan-slot': {
         const w = Store.week(currentWeek);
         w[dayKey][mealKey].push({ rid: id, port: 1 });
+        Store.touchSlot(currentWeek, dayKey, mealKey);
         Store.save(); closeSheet();
         go('#/semaine');
         break;
@@ -880,9 +989,11 @@
         if (!d.name.trim()) { alert('Donne un nom à la recette.'); break; }
         d.portions = Math.max(1, Number(d.portions) || 1);
         d.steps = d.steps.filter(s => s.trim());
+        Store.touch(d);
         const idx = Store.state.recipes.findIndex(r => r.id === d.id);
         if (idx >= 0) Store.state.recipes[idx] = d; else Store.state.recipes.push(d);
         Store.persist();
+        Sync.schedule();
         const savedId = d.id;
         Editor.draft = null;
         Editor.isNew = false;
@@ -959,6 +1070,7 @@
         ['kcal', 'prot', 'gluc', 'lip'].forEach(k => { d[k] = Number(d[k]) || 0; });
         d.name = d.name.trim();
         const cb = sheetCtl.onSaved;
+        Store.touch(d);
         if (d.id) {
           const idx = Store.state.ingredients.findIndex(x => x.id === d.id);
           if (idx >= 0) Store.state.ingredients[idx] = d;
@@ -967,17 +1079,18 @@
           Store.state.ingredients.push(d);
         }
         Store.persist();
+        Sync.schedule();
         if (cb) cb(d); else { closeSheet(); render(); }
         break;
       }
 
       case 'ingf-delete': {
         const d = sheetCtl.draft;
-        const used = Store.state.recipes.some(r => (r.items || []).some(it => it.ing === d.id));
+        const used = Store.recipes().some(r => (r.items || []).some(it => it.ing === d.id));
         if (used) { alert('Cet ingrédient est utilisé dans une recette : retire-le d\'abord.'); break; }
         if (!confirmAsk('Supprimer « ' + d.name + ' » ?')) break;
-        Store.state.ingredients = Store.state.ingredients.filter(x => x.id !== d.id);
-        Store.persist(); closeSheet(); render();
+        Store.deleteIngredient(d.id);
+        Store.persist(); Sync.schedule(); closeSheet(); render();
         break;
       }
 
@@ -990,6 +1103,7 @@
         sh.checked[id] = !sh.checked[id];
         if (!sh.checked[id]) delete sh.checked[id];
         t.classList.toggle('done');
+        Store.touchShopping(currentWeek);
         Store.save();
         updateShopProgress();
         break;
@@ -1002,6 +1116,7 @@
         if (!ex) break;
         ex.checked = !ex.checked;
         t.classList.toggle('done');
+        Store.touchShopping(currentWeek);
         Store.save();
         updateShopProgress();
         break;
@@ -1011,6 +1126,7 @@
         e.stopPropagation();
         const sh = Store.shoppingState(currentWeek);
         sh.extras = sh.extras.filter(x => x.id !== id);
+        Store.touchShopping(currentWeek);
         Store.save(); render();
         break;
       }
@@ -1019,6 +1135,7 @@
         const label = prompt('Article à ajouter à la liste');
         if (!label || !label.trim()) break;
         Store.shoppingState(currentWeek).extras.push({ id: Store.uid('ex'), label: label.trim(), checked: false });
+        Store.touchShopping(currentWeek);
         Store.save(); render();
         break;
       }
@@ -1027,6 +1144,7 @@
         const sh = Store.shoppingState(currentWeek);
         sh.checked = {};
         sh.extras.forEach(x => { x.checked = false; });
+        Store.touchShopping(currentWeek);
         Store.save(); render();
         break;
       }
@@ -1083,9 +1201,48 @@
         break;
       }
 
+      /* ---- synchronisation ---- */
+      case 'sync-setup': openSyncSetup(); break;
+      case 'sync-manage': openSyncManage(); break;
+
+      case 'sync-connect': {
+        const inp = document.getElementById('sync-token');
+        const token = inp ? inp.value.trim() : '';
+        if (!token) { alert('Colle d\'abord le jeton GitHub.'); break; }
+        t.disabled = true;
+        t.textContent = 'Connexion…';
+        Sync.connect(token).then(function () {
+          closeSheet();
+          toast('Synchronisation activée');
+          render();
+        }).catch(function (err) {
+          t.disabled = false;
+          t.textContent = 'Connecter cet appareil';
+          alert('Connexion impossible.\n' + err.message);
+        });
+        break;
+      }
+
+      case 'sync-now':
+        toast('Synchronisation…');
+        Sync.sync(true).then(function (ok) {
+          toast(ok ? 'Synchronisé' : 'Échec : ' + (Sync.lastError || 'inconnu'));
+          closeSheet();
+          render();
+        });
+        break;
+
+      case 'sync-disconnect':
+        if (!confirmAsk('Déconnecter cet appareil ? Les données locales sont conservées.')) break;
+        Sync.disconnect();
+        closeSheet();
+        render();
+        break;
+
       case 'factory-reset':
         if (!confirmAsk('Tout effacer et repartir de zéro ? Recettes et plannings seront perdus.')) break;
         if (!confirmAsk('Confirmation : cette action est définitive.')) break;
+        if (Sync.enabled) Sync.disconnect();
         Store.reset();
         currentWeek = Store.weekKey(new Date());
         go('#/semaine'); render();
@@ -1203,6 +1360,24 @@
     }
   }
 
+  /* ---- petit bandeau d'information passager ---- */
+
+  let toastTimer = null;
+
+  function toast(msg) {
+    let el = document.getElementById('toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'toast';
+      el.className = 'toast';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
+  }
+
   /* ============================ démarrage ============================ */
 
   window.addEventListener('hashchange', function () { closeSheet(); render(); });
@@ -1210,6 +1385,23 @@
   Store.load();
   if (!location.hash) location.hash = '#/semaine';
   render();
+
+  /* La synchro peut ramener des données pendant qu'une page est affichée :
+     on rafraîchit, sauf si une saisie est en cours pour ne pas la perdre. */
+  Sync.onPulled = function () {
+    const editing = route().name === 'recette-edit' || sheetCtl;
+    if (!editing) render();
+    toast('Données mises à jour depuis l\'autre appareil');
+  };
+
+  Sync.onStatus = function (status, msg) {
+    if (status === 'error' && msg) toast('Synchro : ' + msg);
+    const line = document.getElementById('sync-line');
+    if (line && status === 'syncing') line.textContent = 'Synchronisation en cours…';
+    if (line && status === 'ok') line.textContent = 'Dernière synchro à l\'instant';
+  };
+
+  Sync.init();
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(function () { /* hors-ligne non critique */ });

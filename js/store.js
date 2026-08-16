@@ -1,10 +1,13 @@
-/* Nutri — état de l'application et persistance locale.
-   Toutes les données vivent dans le localStorage de l'iPhone, sous une seule clé.
-   Aucune donnée ne sort du téléphone (hors export volontaire). */
+/* Nutri — état de l'application, persistance locale et fusion multi-appareils.
+   Les données vivent dans le localStorage. Chaque entité porte un horodatage
+   (`up`) qui permet de fusionner proprement deux téléphones : le plus récent
+   gagne, entité par entité. Les suppressions laissent une pierre tombale
+   (`del: true`) pour ne pas « ressusciter » lors d'une synchro. */
 
 const Store = (function () {
   const KEY = 'nutri.data.v1';
-  const SCHEMA = 1;
+  const SCHEMA = 2;
+  const TOMBSTONE_TTL = 90 * 24 * 3600 * 1000; // 90 jours
 
   const DAYS = [
     ['lun', 'Lundi'], ['mar', 'Mardi'], ['mer', 'Mercredi'], ['jeu', 'Jeudi'],
@@ -17,10 +20,24 @@ const Store = (function () {
   let state = null;
   let saveTimer = null;
 
+  const api = {};           // exporté en bas
+  api.onChange = null;      // appelé après chaque modification locale (utilisé par Sync)
+
   /* ---------------- identifiants & utilitaires ---------------- */
+
+  function now() { return Date.now(); }
 
   function uid(prefix) {
     return (prefix || 'id') + '_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+  }
+
+  /* Identifiant stable dérivé du nom : les deux téléphones génèrent le même
+     id pour un ingrédient de la base pré-remplie, donc pas de doublons. */
+  function seedId(name) {
+    const slug = String(name)
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    return 'ing_s_' + slug;
   }
 
   function round(n, d) {
@@ -30,7 +47,6 @@ const Store = (function () {
 
   /* ---------------- semaines ISO ---------------- */
 
-  // Lundi de la semaine contenant `date`
   function mondayOf(date) {
     const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
     const shift = (d.getDay() + 6) % 7; // 0 = lundi
@@ -38,7 +54,6 @@ const Store = (function () {
     return d;
   }
 
-  // Clé stable et triable : "2026-W34"
   function weekKey(date) {
     const d = mondayOf(date);
     const thursday = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 3);
@@ -47,19 +62,17 @@ const Store = (function () {
     return thursday.getFullYear() + '-W' + String(week).padStart(2, '0');
   }
 
+  function mondayFromKey(key) {
+    const [y, w] = key.split('-W').map(Number);
+    const monday1 = mondayOf(new Date(y, 0, 4)); // le 4 janvier est toujours en semaine 1
+    monday1.setDate(monday1.getDate() + (w - 1) * 7);
+    return monday1;
+  }
+
   function shiftWeek(key, delta) {
     const d = mondayFromKey(key);
     d.setDate(d.getDate() + delta * 7);
     return weekKey(d);
-  }
-
-  function mondayFromKey(key) {
-    const [y, w] = key.split('-W').map(Number);
-    // 4 janvier appartient toujours à la semaine 1 (norme ISO)
-    const jan4 = new Date(y, 0, 4);
-    const monday1 = mondayOf(jan4);
-    monday1.setDate(monday1.getDate() + (w - 1) * 7);
-    return monday1;
   }
 
   function dateOfDay(weekK, dayKey) {
@@ -70,8 +83,8 @@ const Store = (function () {
   }
 
   function todayKeys() {
-    const now = new Date();
-    return { week: weekKey(now), day: DAYS[(now.getDay() + 6) % 7][0] };
+    const d = new Date();
+    return { week: weekKey(d), day: DAYS[(d.getDay() + 6) % 7][0] };
   }
 
   /* ---------------- structure par défaut ---------------- */
@@ -85,32 +98,39 @@ const Store = (function () {
     return w;
   }
 
+  function seedIngredients() {
+    return SEED_INGREDIENTS.map(row => ({
+      id: seedId(row[0]),
+      name: row[0],
+      cat: row[1],
+      unit: row[2],
+      kcal: row[3], prot: row[4], gluc: row[5], lip: row[6],
+      measures: (row[7] || []).map(m => ({ label: m[0], g: m[1] })),
+      up: 0 // jamais modifié : n'écrase rien lors d'une fusion
+    }));
+  }
+
   function seedState() {
     return {
       schema: SCHEMA,
       createdAt: new Date().toISOString(),
-      ingredients: SEED_INGREDIENTS.map(row => ({
-        id: uid('ing'),
-        name: row[0],
-        cat: row[1],
-        unit: row[2],
-        kcal: row[3], prot: row[4], gluc: row[5], lip: row[6],
-        measures: (row[7] || []).map(m => ({ label: m[0], g: m[1] }))
-      })),
+      ingredients: seedIngredients(),
       recipes: [],
       weeks: {},
       shopping: {},
-      settings: { defaultPortions: 2 }
+      settings: { defaultPortions: 2 },
+      meta: { weeks: {}, slots: {}, shopping: {}, settings: 0 }
     };
   }
 
-  /* ---------------- chargement / sauvegarde ---------------- */
+  /* ---------------- chargement / migration ---------------- */
 
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         state = migrate(JSON.parse(raw));
+        persist();
         return state;
       }
     } catch (e) {
@@ -123,14 +143,74 @@ const Store = (function () {
 
   function migrate(data) {
     if (!data || typeof data !== 'object') return seedState();
-    data.schema = data.schema || SCHEMA;
     data.ingredients = data.ingredients || [];
     data.recipes = data.recipes || [];
     data.weeks = data.weeks || {};
     data.shopping = data.shopping || {};
     data.settings = Object.assign({ defaultPortions: 2 }, data.settings || {});
+    data.meta = data.meta || {};
+    data.meta.weeks = data.meta.weeks || {};
+    data.meta.slots = data.meta.slots || {};
+    data.meta.shopping = data.meta.shopping || {};
+    data.meta.settings = data.meta.settings || 0;
+
+    if ((data.schema || 1) < 2) alignSeedIds(data);
+    data.schema = SCHEMA;
+
+    purgeTombstones(data);
     return data;
   }
+
+  /* Schéma 1 → 2 : les ingrédients de la base pré-remplie avaient un id
+     aléatoire, différent d'un téléphone à l'autre. On les réaligne sur un id
+     dérivé du nom et on répercute le changement dans les recettes. */
+  function alignSeedIds(data) {
+    const byName = {};
+    SEED_INGREDIENTS.forEach(row => { byName[row[0].toLowerCase()] = seedId(row[0]); });
+
+    const remap = {};
+    data.ingredients.forEach(ing => {
+      const target = byName[String(ing.name || '').toLowerCase()];
+      if (target && ing.id !== target && !(ing.up > 0)) {
+        remap[ing.id] = target;
+        ing.id = target;
+      }
+      if (ing.up == null) ing.up = 0;
+    });
+
+    // doublons éventuels après réalignement
+    const seen = {};
+    data.ingredients = data.ingredients.filter(ing => {
+      if (seen[ing.id]) return false;
+      seen[ing.id] = true;
+      return true;
+    });
+
+    data.recipes.forEach(rec => {
+      if (rec.up == null) rec.up = now();
+      (rec.items || []).forEach(it => { if (remap[it.ing]) it.ing = remap[it.ing]; });
+    });
+
+    Object.keys(data.shopping).forEach(wk => {
+      const checked = data.shopping[wk].checked || {};
+      Object.keys(checked).forEach(id => {
+        if (remap[id]) { checked[remap[id]] = checked[id]; delete checked[id]; }
+      });
+    });
+
+    // les semaines existantes reçoivent un horodatage pour participer à la fusion
+    Object.keys(data.weeks).forEach(k => { if (!data.meta.weeks[k]) data.meta.weeks[k] = now(); });
+    Object.keys(data.shopping).forEach(k => { if (!data.meta.shopping[k]) data.meta.shopping[k] = now(); });
+  }
+
+  function purgeTombstones(data) {
+    const limit = now() - TOMBSTONE_TTL;
+    const alive = x => !(x.del && (x.up || 0) < limit);
+    data.ingredients = data.ingredients.filter(alive);
+    data.recipes = data.recipes.filter(alive);
+  }
+
+  /* ---------------- sauvegarde ---------------- */
 
   function persist() {
     try {
@@ -141,21 +221,48 @@ const Store = (function () {
     }
   }
 
-  // Écriture différée : évite d'écrire à chaque frappe clavier
+  // Écriture différée (évite d'écrire à chaque frappe) + signal à la synchro
   function save() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(persist, 150);
+    saveTimer = setTimeout(function () {
+      persist();
+      if (api.onChange) api.onChange();
+    }, 150);
   }
+
+  // Sauvegarde immédiate, utilisée par la synchro pour éviter une boucle
+  function persistSilently() { persist(); }
 
   /* ---------------- accès aux données ---------------- */
 
-  function ingredient(id) { return state.ingredients.find(i => i.id === id) || null; }
-  function recipe(id) { return state.recipes.find(r => r.id === id) || null; }
+  function live(arr) { return arr.filter(x => !x.del); }
+
+  function ingredients() { return live(state.ingredients); }
+  function recipes() { return live(state.recipes); }
+
+  function ingredient(id) {
+    const i = state.ingredients.find(x => x.id === id);
+    return (i && !i.del) ? i : null;
+  }
+
+  function recipe(id) {
+    const r = state.recipes.find(x => x.id === id);
+    return (r && !r.del) ? r : null;
+  }
+
+  function deleteRecipe(id) {
+    const idx = state.recipes.findIndex(r => r.id === id);
+    if (idx >= 0) state.recipes[idx] = { id: id, del: true, up: now() };
+  }
+
+  function deleteIngredient(id) {
+    const idx = state.ingredients.findIndex(i => i.id === id);
+    if (idx >= 0) state.ingredients[idx] = { id: id, del: true, up: now() };
+  }
 
   function week(key) {
     if (!state.weeks[key]) state.weeks[key] = emptyWeek();
     const w = state.weeks[key];
-    // sécurité si le modèle a évolué
     DAYS.forEach(([dk]) => {
       if (!w[dk]) w[dk] = {};
       MEALS.forEach(([mk]) => { if (!Array.isArray(w[dk][mk])) w[dk][mk] = []; });
@@ -166,7 +273,7 @@ const Store = (function () {
   function hasWeekContent(key) {
     const w = state.weeks[key];
     if (!w) return false;
-    return DAYS.some(([dk]) => MEALS.some(([mk]) => (w[dk] && w[dk][mk] || []).length));
+    return DAYS.some(([dk]) => MEALS.some(([mk]) => ((w[dk] && w[dk][mk]) || []).length));
   }
 
   function shoppingState(key) {
@@ -177,9 +284,33 @@ const Store = (function () {
     return s;
   }
 
+  /* Horodatage : à appeler juste avant Store.save() sur la zone modifiée.
+     Les créneaux sont datés un par un (`meta.slots`) pour que deux téléphones
+     puissent remplir des jours différents de la même semaine sans s'écraser. */
+  function slotMeta(key) {
+    if (!state.meta.slots) state.meta.slots = {};
+    if (!state.meta.slots[key]) state.meta.slots[key] = {};
+    return state.meta.slots[key];
+  }
+
+  function touchSlot(key, dayKey, mealKey) {
+    slotMeta(key)[dayKey + '.' + mealKey] = now();
+    state.meta.weeks[key] = now();
+  }
+
+  function touchWeek(key) {
+    const t = now();
+    const slots = slotMeta(key);
+    DAYS.forEach(([dk]) => MEALS.forEach(([mk]) => { slots[dk + '.' + mk] = t; }));
+    state.meta.weeks[key] = t;
+  }
+
+  function touchShopping(key) { state.meta.shopping[key] = now(); }
+  function touchSettings() { state.meta.settings = now(); }
+  function touch(entity) { entity.up = now(); return entity; }
+
   /* ---------------- calculs ---------------- */
 
-  // Quantité d'une ligne de recette convertie en unité de base (g ou ml)
   function lineBase(item) {
     const ing = ingredient(item.ing);
     if (!ing) return 0;
@@ -190,7 +321,7 @@ const Store = (function () {
 
   function lineMacros(item) {
     const ing = ingredient(item.ing);
-    if (!ing) return { kcal: 0, prot: 0, gluc: 0, lip: 0 };
+    if (!ing) return zeroMacros();
     const q = lineBase(item) / 100;
     return {
       kcal: (ing.kcal || 0) * q,
@@ -200,17 +331,16 @@ const Store = (function () {
     };
   }
 
+  function zeroMacros() { return { kcal: 0, prot: 0, gluc: 0, lip: 0 }; }
+
   function addMacros(a, b) {
     return { kcal: a.kcal + b.kcal, prot: a.prot + b.prot, gluc: a.gluc + b.gluc, lip: a.lip + b.lip };
   }
-
-  function zeroMacros() { return { kcal: 0, prot: 0, gluc: 0, lip: 0 }; }
 
   function scaleMacros(m, f) {
     return { kcal: m.kcal * f, prot: m.prot * f, gluc: m.gluc * f, lip: m.lip * f };
   }
 
-  // Macros de la recette entière puis d'une portion
   function recipeMacros(rec) {
     const total = (rec.items || []).reduce((acc, it) => addMacros(acc, lineMacros(it)), zeroMacros());
     const portions = Math.max(1, Number(rec.portions) || 1);
@@ -221,8 +351,7 @@ const Store = (function () {
     return (entries || []).reduce((acc, e) => {
       const rec = recipe(e.rid);
       if (!rec) return acc;
-      const per = recipeMacros(rec).per;
-      return addMacros(acc, scaleMacros(per, Number(e.port) || 1));
+      return addMacros(acc, scaleMacros(recipeMacros(rec).per, Number(e.port) || 1));
     }, zeroMacros());
   }
 
@@ -233,11 +362,9 @@ const Store = (function () {
 
   /* ---------------- liste de courses ---------------- */
 
-  /* Agrège tous les ingrédients de la semaine en unité de base,
-     en gardant la mesure pratique la plus utilisée pour l'affichage. */
   function shoppingList(weekK) {
     const w = week(weekK);
-    const acc = {}; // ingId -> { base, measures: {label: count} }
+    const acc = {};
 
     DAYS.forEach(([dk]) => MEALS.forEach(([mk]) => {
       (w[dk][mk] || []).forEach(entry => {
@@ -265,15 +392,11 @@ const Store = (function () {
       return { ing: a.ing, base: a.base, measure: best };
     });
 
-    // Regroupement par rayon, dans l'ordre défini par SEED_CATEGORIES
-    const order = SEED_CATEGORIES.map(c => c[0]);
     const groups = [];
-    order.forEach(catKey => {
+    SEED_CATEGORIES.forEach(([catKey, label]) => {
       const items = rows.filter(r => (r.ing.cat || 'autre') === catKey)
                         .sort((a, b) => a.ing.name.localeCompare(b.ing.name, 'fr'));
-      if (items.length) {
-        groups.push({ cat: catKey, label: catLabel(catKey), items: items });
-      }
+      if (items.length) groups.push({ cat: catKey, label: label, items: items });
     });
     return groups;
   }
@@ -283,10 +406,117 @@ const Store = (function () {
     return c ? c[1] : 'Autre';
   }
 
+  /* ---------------- fusion multi-appareils ---------------- */
+
+  function mergeById(a, b) {
+    const map = new Map();
+    (a || []).forEach(x => map.set(x.id, x));
+    (b || []).forEach(x => {
+      const cur = map.get(x.id);
+      if (!cur || (x.up || 0) > (cur.up || 0)) map.set(x.id, x);
+    });
+    return Array.from(map.values());
+  }
+
+  function mergeKeyed(localObj, remoteObj, localMeta, remoteMeta) {
+    const out = {}, meta = {};
+    const keys = new Set(Object.keys(localObj || {}).concat(Object.keys(remoteObj || {})));
+    keys.forEach(k => {
+      const lt = (localMeta && localMeta[k]) || 0;
+      const rt = (remoteMeta && remoteMeta[k]) || 0;
+      const pick = rt > lt ? (remoteObj[k] !== undefined ? remoteObj[k] : localObj[k])
+                           : (localObj[k] !== undefined ? localObj[k] : remoteObj[k]);
+      out[k] = pick;
+      meta[k] = Math.max(lt, rt);
+    });
+    return { data: out, meta: meta };
+  }
+
+  /* Fusion d'une semaine, créneau par créneau : chaque case
+     (jour × repas) est prise du côté qui l'a modifiée en dernier. */
+  function mergeWeekSlots(lw, rw, lWeekTs, rWeekTs, lSlots, rSlots) {
+    const out = emptyWeek();
+    const meta = {};
+    // La date de semaine ne sert que de repli pour les données d'avant les
+    // horodatages par créneau : dès qu'un côté a des créneaux datés, eux seuls
+    // comptent, sinon une modification ailleurs dans la semaine ferait gagner
+    // à tort des créneaux vides.
+    const lHasSlots = !!(lSlots && Object.keys(lSlots).length);
+    const rHasSlots = !!(rSlots && Object.keys(rSlots).length);
+    DAYS.forEach(([dk]) => MEALS.forEach(([mk]) => {
+      const k = dk + '.' + mk;
+      const lt = lHasSlots ? (lSlots[k] || 0) : (lWeekTs || 0);
+      const rt = rHasSlots ? (rSlots[k] || 0) : (rWeekTs || 0);
+      const lv = (lw && lw[dk] && lw[dk][mk]) || [];
+      const rv = (rw && rw[dk] && rw[dk][mk]) || [];
+      out[dk][mk] = rt > lt ? rv : lv;
+      meta[k] = Math.max(lt, rt);
+    }));
+    return { week: out, slots: meta };
+  }
+
+  /* Fusionne un état distant dans l'état local et renvoie le résultat.
+     Ne modifie rien : c'est Sync qui décide d'appliquer. */
+  function mergeWith(remote) {
+    const local = state;
+    const lm = local.meta;
+    const rm = remote.meta || { weeks: {}, shopping: {}, slots: {}, settings: 0 };
+    const lSlots = lm.slots || {}, rSlots = rm.slots || {};
+
+    const weeks = {}, weekMeta = {}, slotMetaOut = {};
+    const weekKeys = new Set(Object.keys(local.weeks || {}).concat(Object.keys(remote.weeks || {})));
+    weekKeys.forEach(k => {
+      const m = mergeWeekSlots(
+        (local.weeks || {})[k], (remote.weeks || {})[k],
+        (lm.weeks || {})[k], (rm.weeks || {})[k],
+        lSlots[k], rSlots[k]
+      );
+      weeks[k] = m.week;
+      slotMetaOut[k] = m.slots;
+      weekMeta[k] = Math.max((lm.weeks || {})[k] || 0, (rm.weeks || {})[k] || 0);
+    });
+
+    const shop = mergeKeyed(local.shopping, remote.shopping || {}, lm.shopping, rm.shopping);
+    const settingsRemoteWins = (rm.settings || 0) > (lm.settings || 0);
+
+    return {
+      schema: SCHEMA,
+      createdAt: local.createdAt || remote.createdAt,
+      ingredients: mergeById(local.ingredients, remote.ingredients),
+      recipes: mergeById(local.recipes, remote.recipes),
+      weeks: weeks,
+      shopping: shop.data,
+      settings: settingsRemoteWins ? remote.settings : local.settings,
+      meta: {
+        weeks: weekMeta,
+        slots: slotMetaOut,
+        shopping: shop.meta,
+        settings: Math.max(lm.settings || 0, rm.settings || 0)
+      }
+    };
+  }
+
+  function applyState(next) {
+    state = migrate(next);
+    persist();
+    return state;
+  }
+
+  /* Signature légère de l'état : permet de savoir si un envoi est nécessaire */
+  function fingerprint(s) {
+    const src = s || state;
+    let h = 0;
+    const str = JSON.stringify(src);
+    for (let i = 0; i < str.length; i++) {
+      h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+    }
+    return str.length + ':' + h;
+  }
+
   /* ---------------- export / import ---------------- */
 
-  function exportJSON() {
-    return JSON.stringify(state, null, 2);
+  function exportJSON(pretty) {
+    return JSON.stringify(state, null, pretty === false ? 0 : 2);
   }
 
   function importJSON(text) {
@@ -305,15 +535,28 @@ const Store = (function () {
     return state;
   }
 
-  return {
-    DAYS, MEALS, CATEGORIES: SEED_CATEGORIES,
-    get state() { return state; },
-    load, save, persist, uid, round,
-    weekKey, shiftWeek, mondayFromKey, dateOfDay, todayKeys,
-    ingredient, recipe, week, hasWeekContent, shoppingState, emptyWeek,
-    lineBase, lineMacros, recipeMacros, mealMacros, dayMacros,
-    addMacros, zeroMacros, scaleMacros,
-    shoppingList, catLabel,
-    exportJSON, importJSON, reset
-  };
+  // Object.assign évaluerait le getter au lieu de le copier : il faut defineProperty
+  Object.defineProperty(api, 'state', { get: function () { return state; } });
+
+  Object.assign(api, {
+    DAYS: DAYS, MEALS: MEALS, CATEGORIES: SEED_CATEGORIES,
+    load: load, save: save, persist: persist, persistSilently: persistSilently,
+    uid: uid, round: round, now: now,
+    weekKey: weekKey, shiftWeek: shiftWeek, mondayFromKey: mondayFromKey,
+    dateOfDay: dateOfDay, todayKeys: todayKeys, emptyWeek: emptyWeek,
+    ingredient: ingredient, ingredients: ingredients,
+    recipe: recipe, recipes: recipes,
+    deleteRecipe: deleteRecipe, deleteIngredient: deleteIngredient,
+    week: week, hasWeekContent: hasWeekContent, shoppingState: shoppingState,
+    touch: touch, touchWeek: touchWeek, touchSlot: touchSlot,
+    touchShopping: touchShopping, touchSettings: touchSettings,
+    lineBase: lineBase, lineMacros: lineMacros,
+    recipeMacros: recipeMacros, mealMacros: mealMacros, dayMacros: dayMacros,
+    addMacros: addMacros, zeroMacros: zeroMacros, scaleMacros: scaleMacros,
+    shoppingList: shoppingList, catLabel: catLabel,
+    mergeWith: mergeWith, applyState: applyState, fingerprint: fingerprint,
+    exportJSON: exportJSON, importJSON: importJSON, reset: reset
+  });
+
+  return api;
 })();
