@@ -2,7 +2,7 @@
   "name": "Nutri — repas & courses",
   "short_name": "Nutri",
   "description": "Planification des repas de la semaine, recettes, macros et liste de courses.",
-  "start_url": "./index.html#/semaine",
+  "start_url": "./index.html#/jour",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",

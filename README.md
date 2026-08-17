@@ -6,9 +6,12 @@ dans le navigateur du téléphone.
 
 ## Fonctions
 
-- **Semaine** — planning Petit-déjeuner / Déjeuner / Dîner sur 7 jours, navigation
-  d'une semaine à l'autre avec historique, duplication d'une semaine, total de
-  macros par jour.
+- **Planning** — deux vues, permutables depuis la barre du haut :
+  - *Jour* (écran d'accueil) : la journée en cours, ses trois repas et le total de
+    macros. Un appui sur un plat ouvre directement sa recette ; le `⋯` sert à
+    changer les portions ou à le retirer. Flèches ‹ › pour changer de jour.
+  - *Semaine* : les 7 jours d'un coup pour organiser les repas, navigation d'une
+    semaine à l'autre avec historique et duplication.
 - **Recettes** — ingrédients avec quantités (g/ml ou unités pratiques : pièce,
   c. à s., tranche…), préparation en étapes numérotées, macros calculées
   automatiquement par portion et au total. Par défaut une recette vaut 2 portions.

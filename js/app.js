@@ -84,7 +84,19 @@
     return { name: parts[0] || 'semaine', arg: parts[1] || null, sub: parts[2] || null };
   }
 
-  let currentWeek = Store.weekKey(new Date());
+  /* Le jour affiché fait foi pour la vue Jour ; la semaine affichée fait foi
+     pour la vue Semaine et pour les courses. Les deux restent alignés. */
+  let currentDate = new Date();
+  let currentWeek = Store.weekKey(currentDate);
+  let planningMode = 'jour';   // dernière vue du 1er onglet, pour y revenir
+
+  function dayKeyOf(date) { return DAYS[(date.getDay() + 6) % 7][0]; }
+
+  function isToday(date) {
+    const n = new Date();
+    return date.getFullYear() === n.getFullYear() && date.getMonth() === n.getMonth()
+        && date.getDate() === n.getDate();
+  }
 
   function render() {
     const r = route();
@@ -93,13 +105,14 @@
     let html = '';
 
     switch (r.name) {
+      case 'semaine':       planningMode = 'semaine'; html = pageSemaine(); break;
       case 'recettes':      html = pageRecettes(); break;
       case 'recette':       html = pageRecetteDetail(r.arg); break;
       case 'recette-edit':  html = pageRecetteEdit(); break;
       case 'courses':       html = pageCourses(); break;
       case 'reglages':      html = pageReglages(); break;
       case 'ingredients':   html = pageIngredients(); break;
-      default:              html = pageSemaine();
+      default:              planningMode = 'jour'; html = pageJour();
     }
 
     view.innerHTML = html;
@@ -110,20 +123,88 @@
 
   function syncTabs(name) {
     const map = {
-      semaine: 'semaine', recettes: 'recettes', recette: 'recettes',
-      'recette-edit': 'recettes', courses: 'courses',
-      reglages: 'reglages', ingredients: 'reglages'
+      jour: 'planning', semaine: 'planning',
+      recettes: 'recettes', recette: 'recettes', 'recette-edit': 'recettes',
+      courses: 'courses', reglages: 'reglages', ingredients: 'reglages'
     };
-    const active = map[name] || 'semaine';
+    const active = map[name] || 'planning';
     document.querySelectorAll('.tab').forEach(t => {
       t.classList.toggle('active', t.dataset.tab === active);
     });
+    // l'onglet Planning ramène sur la vue qu'on consultait
+    const first = document.querySelector('.tab[data-tab="planning"]');
+    if (first) first.setAttribute('href', '#/' + planningMode);
   }
 
   function setTop(title, left, right) {
-    tbTitle.textContent = title;
+    if (title && title.charAt(0) === '<') tbTitle.innerHTML = title;
+    else tbTitle.textContent = title;
     tbLeft.innerHTML = left || '';
     tbRight.innerHTML = right || '';
+  }
+
+  // Bascule Jour / Semaine, affichée au centre de la barre du haut
+  function segmented(mode) {
+    return '<span class="seg">' +
+      '<button data-act="mode-jour" class="' + (mode === 'jour' ? 'on' : '') + '">Jour</button>' +
+      '<button data-act="mode-semaine" class="' + (mode === 'semaine' ? 'on' : '') + '">Semaine</button>' +
+      '</span>';
+  }
+
+  /* ============================ page : jour ============================ */
+
+  function pageJour() {
+    const wk = Store.weekKey(currentDate);
+    currentWeek = wk;
+    const dk = dayKeyOf(currentDate);
+    const w = Store.week(wk);
+    const today = isToday(currentDate);
+
+    const label = fmtDate(currentDate, { weekday: 'long', day: 'numeric', month: 'long' });
+    const titled = label.charAt(0).toUpperCase() + label.slice(1);
+
+    let html = '<div class="weeknav">' +
+      '<button class="nav-btn" data-act="day-prev" aria-label="Jour précédent">‹</button>' +
+      '<div class="label">' + esc(titled) +
+        '<small>' + (today ? 'Aujourd\'hui' : esc(weekLabel(wk))) + '</small>' +
+      '</div>' +
+      '<button class="nav-btn" data-act="day-next" aria-label="Jour suivant">›</button>' +
+      '</div>';
+
+    const dm = Store.dayMacros(wk, dk);
+    html += '<div class="card" style="padding:14px">' +
+      macroCards(dm, dm.kcal > 0 ? 'total de la journée' : 'aucun repas planifié') +
+      '</div>';
+
+    MEALS.forEach(([mk, mLabel]) => {
+      const entries = w[dk][mk] || [];
+      html += '<div class="section-title">' + mLabel + '</div><div class="card">';
+
+      entries.forEach((e, i) => {
+        const rec = Store.recipe(e.rid);
+        const port = Number(e.port) || 1;
+        const sub = rec
+          ? n1(port) + ' portion' + (port > 1 ? 's' : '') + ' · ' + n0(Store.recipeMacros(rec).per.kcal * port) + ' kcal'
+          : 'recette supprimée';
+        html += '<div class="row static">' +
+          (rec
+            ? '<button class="grow rowbtn" data-act="day-entry" data-id="' + rec.id + '">' +
+                '<span class="title">' + esc(rec.name) + '</span><span class="sub">' + sub + '</span></button>'
+            : '<span class="grow"><span class="title muted">—</span><span class="sub">' + sub + '</span></span>') +
+          '<button class="dots" data-act="meal-entry" data-day="' + dk + '" data-meal="' + mk + '" data-i="' + i + '" ' +
+            'aria-label="Modifier ce repas">⋯</button>' +
+          '</div>';
+      });
+
+      html += '<button class="row" data-act="meal-add" data-day="' + dk + '" data-meal="' + mk + '">' +
+        '<span class="grow"><span class="title" style="color:var(--accent)">＋ Ajouter un plat</span></span></button>';
+      html += '</div>';
+    });
+
+    setTop(segmented('jour'),
+      today ? '' : '<button class="tb-btn" data-act="day-today">Aujourd\'hui</button>',
+      '');
+    return html;
   }
 
   /* ============================ page : semaine ============================ */
@@ -194,7 +275,7 @@
       html += '</div>';
     });
 
-    setTop('Semaine', '', '<button class="tb-btn" data-act="week-menu">•••</button>');
+    setTop(segmented('semaine'), '', '<button class="tb-btn" data-act="week-menu">•••</button>');
     return html;
   }
 
@@ -584,7 +665,7 @@
       close: closeSheet
     };
     ctl.refresh();
-    wrap.addEventListener('click', e => { if (e.target === wrap) closeSheet(); });
+    wrap.addEventListener('click', e => { if (e.target === wrap) dismissSheet(); });
     sheetCtl = ctl;
     if (opts.onOpen) opts.onOpen(ctl);
     return ctl;
@@ -592,6 +673,14 @@
 
   function closeSheet() {
     if (sheetCtl) { sheetCtl.el.remove(); sheetCtl = null; }
+  }
+
+  /* Fermeture à l'initiative de l'utilisateur : on redessine la page, sinon
+     une modification faite dans la feuille (portions, par exemple) resterait
+     invisible derrière. */
+  function dismissSheet() {
+    closeSheet();
+    render();
   }
 
   /* --- sélection d'une recette pour un repas --- */
@@ -812,8 +901,40 @@
       /* ---- navigation ---- */
       case 'back': history.back(); break;
       case 'goto-semaine': go('#/semaine'); break;
+
+      /* ---- bascule jour / semaine ---- */
+      case 'mode-jour': {
+        // en venant de la semaine : aujourd'hui si on y est, sinon son lundi
+        const todayWeek = Store.weekKey(new Date());
+        currentDate = (currentWeek === todayWeek) ? new Date() : Store.mondayFromKey(currentWeek);
+        go('#/jour');
+        break;
+      }
+
+      case 'mode-semaine':
+        currentWeek = Store.weekKey(currentDate);
+        go('#/semaine');
+        break;
+
+      case 'day-prev':
+      case 'day-next': {
+        const d = new Date(currentDate);
+        d.setDate(d.getDate() + (act === 'day-next' ? 1 : -1));
+        currentDate = d;
+        currentWeek = Store.weekKey(d);
+        render();
+        break;
+      }
+
+      case 'day-today':
+        currentDate = new Date();
+        currentWeek = Store.weekKey(currentDate);
+        render();
+        break;
+
+      case 'day-entry': go('#/recette/' + id); break;
       case 'goto-ingredients': ingQuery = ''; go('#/ingredients'); break;
-      case 'sheet-close': closeSheet(); break;
+      case 'sheet-close': dismissSheet(); break;
 
       /* ---- semaine ---- */
       case 'week-prev': currentWeek = Store.shiftWeek(currentWeek, -1); render(); break;
@@ -1383,7 +1504,12 @@
   window.addEventListener('hashchange', function () { closeSheet(); render(); });
 
   Store.load();
-  if (!location.hash) location.hash = '#/semaine';
+  // l'app s'ouvre toujours sur la journée en cours
+  if (!location.hash || location.hash === '#/' || location.hash === '#/semaine') {
+    location.hash = '#/jour';
+  }
+  currentDate = new Date();
+  currentWeek = Store.weekKey(currentDate);
   render();
 
   /* La synchro peut ramener des données pendant qu'une page est affichée :
