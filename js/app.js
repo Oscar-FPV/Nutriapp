@@ -463,7 +463,7 @@
       html += '<div class="progress"><i style="width:' + (total ? (done / total * 100) : 0) + '%"></i></div>';
     }
 
-    if (!groups.length && !sh.extras.length) {
+    if (!groups.length) {
       html += '<div class="card"><div class="empty">' +
         '<h3>Rien à acheter</h3>' +
         '<p>Planifie des repas dans la semaine et la liste se construit toute seule, regroupée par rayon.</p>' +
@@ -481,17 +481,17 @@
           '<span class="s-qty">' + fmtQty(it.ing, it.base, it.measure) + '</span>' +
           '</div>';
       });
+      g.extras.forEach(e => {
+        html += '<div class="shop-row' + (e.checked ? ' done' : '') + '" data-act="extra-toggle" data-id="' + e.id + '">' +
+          '<span class="box">✓</span>' +
+          '<span class="s-name">' + esc(e.label) + '</span>' +
+          '<button class="del" data-act="extra-del" data-id="' + e.id + '" aria-label="Supprimer">✕</button>' +
+          '</div>';
+      });
       html += '</div>';
     });
 
-    html += '<div class="section-title">Autres articles</div><div class="card">';
-    sh.extras.forEach(e => {
-      html += '<div class="shop-row' + (e.checked ? ' done' : '') + '" data-act="extra-toggle" data-id="' + e.id + '">' +
-        '<span class="box">✓</span>' +
-        '<span class="s-name">' + esc(e.label) + '</span>' +
-        '<button class="del" data-act="extra-del" data-id="' + e.id + '" aria-label="Supprimer">✕</button>' +
-        '</div>';
-    });
+    html += '<div class="card"' + (groups.length ? ' style="margin-top:16px"' : '') + '>';
     html += '<button class="row" data-act="extra-add"><span class="grow"><span class="title" style="color:var(--accent)">＋ Ajouter un article</span></span></button>';
     html += '</div>';
 
@@ -517,11 +517,8 @@
         tmp.innerHTML = fmtQty(it.ing, it.base, it.measure);
         out += (sh.checked[it.ing.id] ? '[x] ' : '[ ] ') + it.ing.name + ' — ' + tmp.textContent + '\n';
       });
+      g.extras.forEach(e => { out += (e.checked ? '[x] ' : '[ ] ') + e.label + '\n'; });
     });
-    if (sh.extras.length) {
-      out += '\nAutres\n';
-      sh.extras.forEach(e => { out += (e.checked ? '[x] ' : '[ ] ') + e.label + '\n'; });
-    }
     return out;
   }
 
@@ -772,6 +769,34 @@
       return h;
     };
     openSheet({ title: 'Ingrédients', render: render, onOpen: function (c) { c.onPick = onPick; } });
+  }
+
+  /* --- ajout d'un article libre à la liste de courses --- */
+
+  function openExtraForm() {
+    const draft = { label: '', cat: 'autre', catSet: false };
+    const render = function () {
+      return '<div class="card">' +
+        '<div class="field"><label>Article</label><input type="text" value="' + esc(draft.label) + '" data-act="extraf-label" placeholder="Ex. Papier toilette" autocomplete="off"></div>' +
+        '<div class="field"><label>Rayon</label><select data-act="extraf-cat">' +
+          Store.CATEGORIES.map(c => '<option value="' + c[0] + '"' + (draft.cat === c[0] ? ' selected' : '') + '>' + c[1] + '</option>').join('') +
+        '</select></div>' +
+        '</div>' +
+        '<div class="hint">Le rayon est deviné d\'après tes ingrédients ; tu peux le changer.</div>' +
+        '<button class="btn primary block" data-act="extraf-save" style="margin-top:10px">Ajouter à la liste</button>';
+    };
+    const ctl = openSheet({
+      title: 'Ajouter un article',
+      render: render,
+      onOpen: function (c) { c.draft = draft; }
+    });
+    const inp = ctl.body.querySelector('[data-act="extraf-label"]');
+    if (inp) {
+      inp.focus();
+      inp.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); ctl.body.querySelector('[data-act="extraf-save"]').click(); }
+      });
+    }
   }
 
   /* --- formulaire d'ingrédient (création / édition) --- */
@@ -1252,12 +1277,16 @@
         break;
       }
 
-      case 'extra-add': {
-        const label = prompt('Article à ajouter à la liste');
-        if (!label || !label.trim()) break;
-        Store.shoppingState(currentWeek).extras.push({ id: Store.uid('ex'), label: label.trim(), checked: false });
+      case 'extra-add': openExtraForm(); break;
+
+      case 'extraf-save': {
+        const d = sheetCtl.draft;
+        const label = d.label.trim();
+        if (!label) { alert('Donne un nom à l\'article.'); break; }
+        Store.shoppingState(currentWeek).extras.push({ id: Store.uid('ex'), label: label, cat: d.cat, checked: false });
         Store.touchShopping(currentWeek);
-        Store.save(); render();
+        Store.save();
+        closeSheet(); render();
         break;
       }
 
@@ -1438,6 +1467,17 @@
       case 'step-text': Editor.draft.steps[i] = v; break;
 
       case 'ingf-name': sheetCtl.draft.name = v; break;
+      case 'extraf-label': {
+        // Le rayon suit ce qui est tapé, tant qu'il n'a pas été choisi à la main
+        const d = sheetCtl.draft;
+        d.label = v;
+        if (!d.catSet) {
+          d.cat = Store.guessCategory(v);
+          const sel = sheetCtl.body.querySelector('[data-act="extraf-cat"]');
+          if (sel) sel.value = d.cat;
+        }
+        break;
+      }
       case 'ingf-kcal': sheetCtl.draft.kcal = v; break;
       case 'ingf-prot': sheetCtl.draft.prot = v; break;
       case 'ingf-gluc': sheetCtl.draft.gluc = v; break;
@@ -1454,6 +1494,7 @@
     switch (t.dataset.act) {
       case 'item-measure': Editor.draft.items[i].measure = t.value; refreshDraftMacros(); break;
       case 'ingf-cat': sheetCtl.draft.cat = t.value; break;
+      case 'extraf-cat': sheetCtl.draft.cat = t.value; sheetCtl.draft.catSet = true; break;
       case 'ingf-unit': sheetCtl.draft.unit = t.value; sheetCtl.refresh(); break;
     }
   });
