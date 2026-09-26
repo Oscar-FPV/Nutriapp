@@ -13,7 +13,7 @@ const AI = (function () {
 
   const CFG_KEY = 'nutri-ai-v1';
   const SDK_URL = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@0.128.0/+esm';
-  const MODEL = 'claude-opus-5';
+  const MODEL = 'claude-haiku-4-5';
 
   let cfg = loadCfg();
   let clientPromise = null;
@@ -56,17 +56,12 @@ const AI = (function () {
     const c = await client();
     let res;
     try {
-      res = await c.beta.messages.create({
+      res = await c.messages.create({
         model: MODEL,
         max_tokens: opts.maxTokens || 16000,
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
         system: opts.system,
         messages: [{ role: 'user', content: opts.prompt }],
-        output_config: {
-          effort: opts.effort || 'medium',
-          format: { type: 'json_schema', schema: opts.schema }
-        }
+        output_config: { format: { type: 'json_schema', schema: opts.schema } }
       });
     } catch (err) {
       throw new Error(explain(err));
@@ -95,7 +90,6 @@ const AI = (function () {
 
   async function classify(labels) {
     const data = await askJSON({
-      effort: 'low',
       maxTokens: 4000,
       system: 'Tu ranges des articles de courses dans les rayons d\'un supermarché français. ' +
         'Rayons possibles (clé : libellé) :\n' + catList() + '\n' +
@@ -137,7 +131,6 @@ const AI = (function () {
       .join('\n');
 
     return askJSON({
-      effort: 'medium',
       system: 'Tu es un cuisinier et nutritionniste français. Tu écris des recettes familiales réalistes, ' +
         'en français, pour une app de suivi des macros.\n\n' +
         'Base d\'ingrédients existante (id | nom | unité de base | mesures pratiques) :\n' + catalog + '\n\n' +
