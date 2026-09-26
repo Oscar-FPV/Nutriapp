@@ -17,8 +17,14 @@ dans le navigateur du téléphone.
   automatiquement par portion et au total. Par défaut une recette vaut 2 portions.
 - **Courses** — liste générée depuis les repas de la semaine, ingrédients
   identiques additionnés, regroupés par rayon, cases à cocher persistantes,
-  ajout d'articles libres rangés eux aussi par rayon (deviné automatiquement),
-  copie de la liste en texte.
+  ajout d'articles libres rangés eux aussi par rayon (choisi par l'IA si elle
+  est activée), copie de la liste en texte.
+- **Assistant IA** (optionnel) — avec une clé API Anthropic collée dans
+  Réglages, Claude range chaque article ajouté à la main dans son rayon et
+  remplit une nouvelle recette (ingrédients, quantités, étapes) à partir de son
+  nom, en créant au besoin les ingrédients manquants avec leurs macros. La clé
+  reste sur l'appareil et n'est pas synchronisée ; les appels sont facturés sur
+  le compte Anthropic.
 - **Réglages** — gestion des ingrédients (base pré-remplie d'environ 150 aliments),
   synchronisation entre appareils, export / import d'une sauvegarde JSON, remise à zéro.
 
@@ -101,6 +107,7 @@ worker remplacera alors sa version en cache.
 index.html      coquille de l'app (barre du haut, vue, barre d'onglets)
 styles.css      thème clair/sombre, composants
 js/seed.js      base d'ingrédients pré-remplie (modifiable à la main)
+js/ai.js        assistant IA : appels à l'API Claude (rayons, recettes)
 js/store.js     état, persistance, calculs de macros et de courses, fusion
 js/sync.js      synchronisation via gist GitHub
 js/app.js       routeur, pages, feuilles modales, interactions

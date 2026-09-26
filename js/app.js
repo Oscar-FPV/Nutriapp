@@ -378,6 +378,9 @@
       '<input type="text" value="' + esc(d.name) + '" data-act="draft-name" placeholder="Ex. Poulet curry-coco" autocomplete="off"></div>' +
       '<div class="field"><label>Nombre de portions</label>' +
       '<input type="number" inputmode="numeric" min="1" step="1" value="' + d.portions + '" data-act="draft-portions"></div>' +
+      '<button class="row" data-act="recipe-ai-fill"><span class="grow">' +
+        '<span class="title" style="color:var(--accent)">✨ Remplir avec l\'IA</span>' +
+        '<span class="sub">Ingrédients, quantités et étapes d\'après le nom</span></span></button>' +
       '</div>';
 
     html += '<div class="section-title">Ingrédients</div><div class="card">';
@@ -500,6 +503,9 @@
         '<button class="btn" data-act="shop-uncheck">Tout décocher</button>' +
         '<button class="btn" data-act="shop-copy">Copier la liste</button>' +
         '</div>';
+      if (AI.enabled && sh.extras.length) {
+        html += '<button class="btn block" data-act="shop-ai-sort" style="margin-top:8px">✨ Reclasser mes articles avec l\'IA</button>';
+      }
     }
 
     setTop('Courses', '', '');
@@ -565,7 +571,7 @@
     const s = Store.state;
     const weeks = Object.keys(s.weeks).filter(k => Store.hasWeekContent(k)).length;
 
-    let html = syncSection();
+    let html = syncSection() + aiSection();
 
     html += '<div class="section-title">Données</div><div class="card list">' +
       '<button class="row" data-act="goto-ingredients"><span class="grow">' +
@@ -782,7 +788,9 @@
           Store.CATEGORIES.map(c => '<option value="' + c[0] + '"' + (draft.cat === c[0] ? ' selected' : '') + '>' + c[1] + '</option>').join('') +
         '</select></div>' +
         '</div>' +
-        '<div class="hint">Le rayon est deviné d\'après tes ingrédients ; tu peux le changer.</div>' +
+        '<div class="hint">' + (AI.enabled
+          ? 'Le rayon sera choisi par l\'IA, sauf si tu le changes toi-même.'
+          : 'Le rayon est deviné d\'après tes ingrédients ; tu peux le changer. Active l\'assistant IA dans Réglages pour un rangement automatique.') + '</div>' +
         '<button class="btn primary block" data-act="extraf-save" style="margin-top:10px">Ajouter à la liste</button>';
     };
     const ctl = openSheet({
@@ -852,6 +860,103 @@
       render: render,
       onOpen: function (c) { c.draft = draft; c.existing = existing; c.onSaved = onSaved; }
     });
+  }
+
+  /* --- assistant IA --- */
+
+  function aiSection() {
+    return '<div class="section-title">Assistant IA</div><div class="card list">' +
+      '<button class="row" data-act="ai-setup"><span class="grow">' +
+        '<span class="title">' + (AI.enabled ? '✓ Activé' : 'Activer l\'assistant IA') + '</span>' +
+        '<span class="sub">' + (AI.enabled
+          ? 'Clé ' + esc(AI.keyHint) + ' · range les courses, remplit les recettes'
+          : 'Range les articles par rayon et remplit les nouvelles recettes') + '</span></span>' +
+        '<span class="chev">›</span></button></div>';
+  }
+
+  function openAiSetup() {
+    openSheet({
+      title: 'Assistant IA',
+      render: function () {
+        return '<div class="hint" style="padding-bottom:14px">' +
+            'L\'assistant utilise Claude (Anthropic) pour ranger chaque article ajouté à la liste de courses ' +
+            'dans son rayon, et pour remplir une nouvelle recette à partir de son nom. ' +
+            'Il faut une <b>clé API Anthropic</b> ; les appels sont facturés sur ton compte Anthropic.' +
+          '</div>' +
+          '<div class="card"><div class="field">' +
+            '<label>1. Crée une clé API</label>' +
+            '<a class="btn block" href="' + AI.keyUrl + '" target="_blank" rel="noopener">Ouvrir la console Anthropic ↗</a>' +
+          '</div></div>' +
+          '<div class="card"><div class="field">' +
+            '<label>2. Colle la clé ici</label>' +
+            '<input type="password" id="ai-key" placeholder="' + (AI.enabled ? esc(AI.keyHint) : 'sk-ant-…') + '" autocomplete="off" ' +
+              'autocapitalize="none" autocorrect="off" spellcheck="false">' +
+          '</div></div>' +
+          '<button class="btn primary block" data-act="ai-save">Enregistrer la clé</button>' +
+          (AI.enabled ? '<button class="btn block danger" data-act="ai-remove" style="margin-top:8px">Retirer la clé</button>' : '') +
+          '<div class="hint" style="padding-top:12px">La clé reste sur cet appareil : elle n\'est pas envoyée ' +
+            'dans la synchronisation. Sur un autre téléphone, colle-la aussi.</div>';
+      },
+      onRender: function (body) {
+        const inp = body.querySelector('#ai-key');
+        if (inp) setTimeout(() => inp.focus(), 120);
+      }
+    });
+  }
+
+  /* Range les articles libres avec l'IA, puis redessine si la liste est affichée. */
+  function aiClassifyExtras(weekK, extras) {
+    if (!AI.enabled || !extras.length) return Promise.resolve();
+    return AI.classify(extras.map(e => e.label)).then(function (cats) {
+      let changed = false;
+      extras.forEach((e, i) => {
+        if (cats[i] && e.cat !== cats[i]) { e.cat = cats[i]; changed = true; }
+      });
+      if (!changed) return;
+      Store.touchShopping(weekK);
+      Store.save();
+      if (location.hash.indexOf('#/courses') === 0 && !sheetCtl) render();
+    }).catch(function (err) {
+      toast('IA : ' + err.message);
+    });
+  }
+
+  /* Transforme la proposition de l'IA en lignes de recette ; crée les ingrédients manquants. */
+  function applyAiRecipe(result) {
+    const byName = {};
+    Store.ingredients().forEach(i => { byName[i.name.toLowerCase()] = i; });
+    const items = [];
+    let created = 0;
+
+    (result.items || []).forEach(r => {
+      let ing = r.existing_id ? Store.ingredient(r.existing_id) : null;
+      if (!ing && r.name) ing = byName[r.name.trim().toLowerCase()] || null;
+      if (!ing) {
+        if (!r.name || !r.name.trim()) return;
+        ing = {
+          id: Store.uid('ing'), name: r.name.trim(),
+          cat: Store.CATEGORIES.some(c => c[0] === r.cat) ? r.cat : 'autre',
+          unit: r.unit === 'ml' ? 'ml' : 'g',
+          kcal: Number(r.kcal) || 0, prot: Number(r.prot) || 0, gluc: Number(r.gluc) || 0, lip: Number(r.lip) || 0,
+          measures: (r.measure && Number(r.measure_g) > 0) ? [{ label: r.measure.trim(), g: Number(r.measure_g) }] : []
+        };
+        Store.touch(ing);
+        Store.state.ingredients.push(ing);
+        byName[ing.name.toLowerCase()] = ing;
+        created++;
+      }
+      let qty = Number(r.qty) || 0;
+      let measure = r.measure || '';
+      if (measure && !(ing.measures || []).some(m => m.label === measure)) {
+        // Mesure inconnue de cet ingrédient : on repasse en g/ml si on connaît le poids
+        if (Number(r.measure_g) > 0) qty = qty * Number(r.measure_g);
+        measure = '';
+      }
+      if (qty > 0) items.push({ ing: ing.id, qty: Store.round(qty, 2), measure: measure });
+    });
+
+    if (created) { Store.persist(); Sync.schedule(); }
+    return { items: items, steps: (result.steps || []).filter(s => s && s.trim()), created: created };
   }
 
   /* --- configuration de la synchronisation --- */
@@ -1283,10 +1388,13 @@
         const d = sheetCtl.draft;
         const label = d.label.trim();
         if (!label) { alert('Donne un nom à l\'article.'); break; }
-        Store.shoppingState(currentWeek).extras.push({ id: Store.uid('ex'), label: label, cat: d.cat, checked: false });
+        const extra = { id: Store.uid('ex'), label: label, cat: d.cat, checked: false };
+        Store.shoppingState(currentWeek).extras.push(extra);
         Store.touchShopping(currentWeek);
         Store.save();
         closeSheet(); render();
+        // Rayon choisi à la main : on le garde. Sinon l'IA affine la proposition locale.
+        if (!d.catSet) aiClassifyExtras(currentWeek, [extra]);
         break;
       }
 
@@ -1353,6 +1461,61 @@
 
       /* ---- synchronisation ---- */
       case 'sync-setup': openSyncSetup(); break;
+      case 'ai-setup': openAiSetup(); break;
+
+      case 'ai-save': {
+        const inp = document.getElementById('ai-key');
+        const key = inp ? inp.value.trim() : '';
+        if (!key) { alert('Colle d\'abord la clé API.'); break; }
+        AI.setKey(key);
+        closeSheet();
+        toast('Assistant IA activé');
+        render();
+        break;
+      }
+
+      case 'ai-remove':
+        if (!confirmAsk('Retirer la clé API de cet appareil ?')) break;
+        AI.setKey('');
+        closeSheet();
+        render();
+        break;
+
+      case 'shop-ai-sort': {
+        const wk = currentWeek;
+        const extras = Store.shoppingState(wk).extras.slice();
+        toast('Rangement en cours…');
+        aiClassifyExtras(wk, extras).then(function () { toast('Articles rangés'); });
+        break;
+      }
+
+      case 'recipe-ai-fill': {
+        const d = Editor.draft;
+        if (!d) break;
+        if (!AI.enabled) {
+          if (confirmAsk('L\'assistant IA n\'est pas activé. Ouvrir les réglages ?')) go('#/reglages');
+          break;
+        }
+        if (!d.name.trim()) { alert('Donne d\'abord un nom à la recette.'); break; }
+        const hasContent = d.items.length || d.steps.some(x => x.trim());
+        if (hasContent && !confirmAsk('Remplacer les ingrédients et les étapes actuels ?')) break;
+        const portions = Math.max(1, Number(d.portions) || 1);
+        t.disabled = true;
+        t.querySelector('.title').textContent = 'L\'IA prépare la recette…';
+        AI.draftRecipe(d.name.trim(), portions).then(function (result) {
+          if (Editor.draft !== d) return; // l'utilisateur a quitté l'éditeur entre-temps
+          const out = applyAiRecipe(result);
+          d.items = out.items;
+          d.steps = out.steps.length ? out.steps : [''];
+          render();
+          toast(out.items.length + ' ingrédients' + (out.created ? ' dont ' + out.created + ' ajoutés à ta base' : ''));
+        }).catch(function (err) {
+          alert('Remplissage impossible.\n' + err.message);
+          if (Editor.draft === d) render();
+        });
+        break;
+      }
+
       case 'sync-manage': openSyncManage(); break;
 
       case 'sync-connect': {
