@@ -392,13 +392,55 @@ const Store = (function () {
       return { ing: a.ing, base: a.base, measure: best };
     });
 
+    // Les articles ajoutés à la main sont rangés avec les autres, dans leur rayon.
+    const extras = shoppingState(weekK).extras;
     const groups = [];
     SEED_CATEGORIES.forEach(([catKey, label]) => {
-      const items = rows.filter(r => (r.ing.cat || 'autre') === catKey)
+      const items = rows.filter(r => knownCat(r.ing.cat) === catKey)
                         .sort((a, b) => a.ing.name.localeCompare(b.ing.name, 'fr'));
-      if (items.length) groups.push({ cat: catKey, label: label, items: items });
+      const ex = extras.filter(e => extraCat(e) === catKey)
+                       .sort((a, b) => a.label.localeCompare(b.label, 'fr'));
+      if (items.length || ex.length) groups.push({ cat: catKey, label: label, items: items, extras: ex });
     });
     return groups;
+  }
+
+  // Un rayon inconnu (ancienne sauvegarde, import) tombe dans « Autre » au lieu de disparaître.
+  function knownCat(cat) {
+    return SEED_CATEGORIES.some(c => c[0] === cat) ? cat : 'autre';
+  }
+
+  function extraCat(e) {
+    return knownCat(e.cat || guessCategory(e.label));
+  }
+
+  function fold(str) {
+    return String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/œ/g, 'oe').replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  /* Devine le rayon d'un article libre d'après la base d'ingrédients :
+     « 2 tomates » → Fruits & légumes, « lait demi-écrémé » → Crèmerie. */
+  function guessCategory(label) {
+    const words = fold(label).split(' ').filter(Boolean).map(w => w.replace(/(s|x)$/, ''));
+    if (!words.length) return 'autre';
+    const text = ' ' + words.join(' ') + ' ';
+    const names = ingredients().map(ing => ({
+      ing: ing,
+      name: ' ' + fold(ing.name).split(' ').filter(Boolean).map(w => w.replace(/(s|x)$/, '')).join(' ') + ' '
+    }));
+    // D'abord un ingrédient cité en entier (« lait » dans « lait demi-écrémé »)…
+    let best = null;
+    names.forEach(n => {
+      if (n.name.trim() && text.indexOf(n.name) >= 0 && (!best || n.name.length > best.name.length)) best = n;
+    });
+    // …sinon un ingrédient qui contient ce qui est tapé (« poulet » → « Blanc de poulet »)
+    if (!best) {
+      names.forEach(n => {
+        if (n.name.indexOf(text) >= 0 && (!best || n.name.length < best.name.length)) best = n;
+      });
+    }
+    return best ? knownCat(best.ing.cat) : 'autre';
   }
 
   function catLabel(key) {
@@ -553,7 +595,7 @@ const Store = (function () {
     lineBase: lineBase, lineMacros: lineMacros,
     recipeMacros: recipeMacros, mealMacros: mealMacros, dayMacros: dayMacros,
     addMacros: addMacros, zeroMacros: zeroMacros, scaleMacros: scaleMacros,
-    shoppingList: shoppingList, catLabel: catLabel,
+    shoppingList: shoppingList, catLabel: catLabel, guessCategory: guessCategory,
     mergeWith: mergeWith, applyState: applyState, fingerprint: fingerprint,
     exportJSON: exportJSON, importJSON: importJSON, reset: reset
   });

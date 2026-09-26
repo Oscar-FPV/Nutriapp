@@ -17,7 +17,8 @@ dans le navigateur du téléphone.
   automatiquement par portion et au total. Par défaut une recette vaut 2 portions.
 - **Courses** — liste générée depuis les repas de la semaine, ingrédients
   identiques additionnés, regroupés par rayon, cases à cocher persistantes,
-  ajout d'articles libres, copie de la liste en texte.
+  ajout d'articles libres rangés eux aussi par rayon (deviné automatiquement),
+  copie de la liste en texte.
 - **Réglages** — gestion des ingrédients (base pré-remplie d'environ 150 aliments),
   synchronisation entre appareils, export / import d'une sauvegarde JSON, remise à zéro.
 
