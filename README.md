@@ -14,8 +14,10 @@ dans le navigateur du téléphone.
   automatiquement par portion et au total. Par défaut une recette vaut 2 portions.
   Une bibliothèque de 34 recettes est fournie : elle complète aussi les recettes du
   même nom restées vides, sans créer de doublon ni toucher à celles déjà remplies.
-- **Liste de courses** — une seule liste permanente, remplie à la main depuis le champ du
-  haut. Cocher un article le supprime après 4 secondes ; le décocher avant annule.
+- **Liste de courses** — une seule liste permanente, remplie à la main. Le rayon est
+  choisi à l'ajout et la liste suit l'ordre des rayons (`AISLES` dans `store.js`).
+  « Modifier » change le nom ou le rayon. Cocher un article le supprime après
+  4 secondes ; le décocher avant annule.
 - **Paramètres** — gestion des ingrédients (base pré-remplie d'environ 180 aliments),
   synchronisation entre appareils, export / import d'une sauvegarde JSON, remise à zéro.
 

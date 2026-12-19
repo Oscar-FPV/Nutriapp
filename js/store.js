@@ -17,6 +17,14 @@ const Store = (function () {
     ['pdj', 'Petit-déjeuner'], ['midi', 'Déjeuner'], ['coll', 'Collation'], ['soir', 'Dîner']
   ];
 
+  // Rayons de la liste de courses, dans l'ordre du parcours en magasin
+  const AISLES = [
+    ['boissons', 'Boissons'], ['animalerie', 'Animalerie'], ['monde', 'Produits du monde'], ['chips', 'Chips'],
+    ['sale', 'Épicerie salée'], ['sucre', 'Épicerie sucrée'], ['oeuf_lait', 'Œufs / lait'], ['poisson', 'Poisson'],
+    ['viande', 'Viande'], ['legumes', 'Fruits et légumes'], ['charcuterie', 'Charcuterie'],
+    ['fromagerie', 'Fromagerie'], ['hygiene', 'Hygiène / entretien']
+  ];
+
   let state = null;
   let saveTimer = null;
 
@@ -520,14 +528,32 @@ const Store = (function () {
 
   /* ---------------- liste de courses ---------------- */
 
-  /* Articles { id, label, checked, at, up } dans l'ordre d'ajout. Chacun est daté :
+  /* Articles { id, label, aisle, checked, at, up } dans l'ordre d'ajout. Chacun est daté :
      deux téléphones peuvent compléter la liste en même temps. */
   function groceries() {
     return live(state.groceries).sort((a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1));
   }
 
-  function addGrocery(label) {
-    state.groceries.push({ id: uid('ex'), label: label, checked: false, at: now(), up: now() });
+  // Par rayon, dans l'ordre de AISLES ; les articles sans rayon viennent à la fin
+  function groceriesByAisle() {
+    const all = groceries();
+    const known = g => AISLES.some(a => a[0] === g.aisle);
+    return AISLES.map(([key, label]) => ({ label: label, items: all.filter(g => g.aisle === key) }))
+      .concat({ label: 'Sans rayon', items: all.filter(g => !known(g)) })
+      .filter(g => g.items.length);
+  }
+
+  function addGrocery(label, aisle) {
+    state.groceries.push({ id: uid('ex'), label: label, aisle: aisle || '', checked: false, at: now(), up: now() });
+    save();
+  }
+
+  function updateGrocery(id, label, aisle) {
+    const g = state.groceries.find(x => x.id === id && !x.del);
+    if (!g) return;
+    g.label = label;
+    g.aisle = aisle;
+    touch(g);
     save();
   }
 
@@ -719,7 +745,8 @@ const Store = (function () {
     lineBase: lineBase, lineMacros: lineMacros,
     recipeMacros: recipeMacros,
     addMacros: addMacros, zeroMacros: zeroMacros, scaleMacros: scaleMacros,
-    groceries: groceries, addGrocery: addGrocery, toggleGrocery: toggleGrocery, removeCheckedGrocery: removeCheckedGrocery, catLabel: catLabel,
+    AISLES: AISLES, groceries: groceries, groceriesByAisle: groceriesByAisle,
+    addGrocery: addGrocery, updateGrocery: updateGrocery, toggleGrocery: toggleGrocery, removeCheckedGrocery: removeCheckedGrocery, catLabel: catLabel,
     mergeWith: mergeWith, applyState: applyState, fingerprint: fingerprint,
     exportJSON: exportJSON, importJSON: importJSON, reset: reset
   });

@@ -241,3 +241,31 @@ test('courses : deux téléphones complètent la liste en même temps', () => {
   assert.deepEqual(labels(a).sort(), ['Lait', 'Pain']);
   assert.deepEqual(labels(a), labels(b));
 });
+
+test('courses : rangées dans l\'ordre des rayons, sans rayon à la fin', () => {
+  const p = phone();
+  p.Store.addGrocery('Vieux article');
+  p.Store.addGrocery('Lessive', 'hygiene');
+  p.Store.addGrocery('Pommes', 'legumes');
+  p.Store.addGrocery('Eau', 'boissons');
+  const view = () => plain(p.Store.groceriesByAisle().map(g => [g.label].concat(g.items.map(i => i.label))));
+  assert.deepEqual(view(), [['Boissons', 'Eau'], ['Fruits et légumes', 'Pommes'],
+    ['Hygiène / entretien', 'Lessive'], ['Sans rayon', 'Vieux article']]);
+  p.Store.updateGrocery(find(p, 'Vieux article'), 'Jus', 'boissons');
+  assert.equal(p.Store.groceries().length, 4);
+  assert.deepEqual(view()[0].slice(1).sort(), ['Eau', 'Jus']);
+  assert.deepEqual(plain(p.Store.AISLES.map(a => a[1])), ['Boissons', 'Animalerie', 'Produits du monde', 'Chips',
+    'Épicerie salée', 'Épicerie sucrée', 'Œufs / lait', 'Poisson', 'Viande', 'Fruits et légumes', 'Charcuterie',
+    'Fromagerie', 'Hygiène / entretien']);
+});
+
+test('courses : un article renommé l\'est aussi sur l\'autre téléphone', () => {
+  const a = phone(), b = phone();
+  a.Store.addGrocery('Lai', 'sale');
+  sync(a, b);
+  b.Store.state.groceries[0].up -= 10;
+  b.Store.updateGrocery(find(b, 'Lai'), 'Lait', 'oeuf_lait');
+  a.Store.state.groceries[0].up -= 10;
+  sync(b, a);
+  assert.deepEqual(plain(a.Store.groceries().map(g => [g.label, g.aisle])), [['Lait', 'oeuf_lait']]);
+});

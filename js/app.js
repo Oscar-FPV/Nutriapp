@@ -302,18 +302,24 @@
   }
 
   function shopListHtml() {
-    const list = Store.groceries();
-    if (!list.length) return '';
+    const groups = Store.groceriesByAisle();
+    if (!groups.length) return '';
 
-    let html = '<div class="card">';
-    list.forEach(e => {
-      html += '<div class="shop-row' + (e.checked ? ' done' : '') + '" role="checkbox" aria-checked="' + !!e.checked + '" ' +
-        'data-act="extra-toggle" data-id="' + e.id + '">' +
-        '<span class="box">✓</span><span class="s-name">' + esc(e.label) + '</span></div>';
-      // article coché juste avant de quitter la page ou l'app
-      if (e.checked) scheduleExtraRemoval(e.id);
+    let html = '';
+    groups.forEach(g => {
+      html += '<div class="section-title">' + esc(g.label) + '</div><div class="card">';
+      g.items.forEach(e => {
+        html += '<div class="shop-row' + (e.checked ? ' done' : '') + '" data-id="' + e.id + '">' +
+          '<div class="shop-check" role="checkbox" aria-checked="' + !!e.checked + '" data-act="extra-toggle" data-id="' + e.id + '">' +
+            '<span class="box">✓</span><span class="s-name">' + esc(e.label) + '</span></div>' +
+          '<button class="shop-edit" data-act="extra-edit" data-id="' + e.id + '" aria-label="Modifier ' + esc(e.label) + '">Modifier</button>' +
+          '</div>';
+        // article coché juste avant de quitter la page ou l'app
+        if (e.checked) scheduleExtraRemoval(e.id);
+      });
+      html += '</div>';
     });
-    return html + '</div><button class="btn block" data-act="shop-copy" style="margin-top:16px">Copier la liste</button>';
+    return html + '<button class="btn block" data-act="shop-copy" style="margin-top:16px">Copier la liste</button>';
   }
 
   // Redessine la liste seule : le champ de saisie garde son texte et le clavier
@@ -328,11 +334,39 @@
     const input = document.getElementById('shop-input');
     const label = input.value.trim();
     input.value = '';
-    input.focus();
-    if (!label) return;
-    Store.addGrocery(label);
-    refreshShopList();
+    if (!label) { input.focus(); return; }
+    input.blur();   // ferme le clavier pour laisser la place aux rayons
+    openAislePicker(label);
   });
+
+  function openAislePicker(label) {
+    openSheet({
+      title: 'Rayon pour « ' + label + ' »',
+      render: function () {
+        return '<div class="card list">' + Store.AISLES.map(([key, name]) =>
+          '<button class="row" data-act="pick-aisle" data-id="' + key + '"><span class="grow">' +
+          '<span class="title">' + esc(name) + '</span></span></button>').join('') + '</div>';
+      },
+      onOpen: function (c) { c.label = label; }
+    });
+  }
+
+  function openGroceryEdit(item) {
+    openSheet({
+      title: 'Modifier l\'article',
+      render: function () {
+        const opts = (Store.AISLES.some(x => x[0] === item.aisle) ? [] : [['', 'Sans rayon']]).concat(Store.AISLES);
+        return '<div class="card">' +
+          '<div class="field"><label for="grocery-label">Nom</label>' +
+            '<input type="text" id="grocery-label" value="' + esc(item.label) + '" autocomplete="off"></div>' +
+          '<div class="field"><label for="grocery-aisle">Rayon</label><select id="grocery-aisle">' +
+            opts.map(([key, name]) => '<option value="' + key + '"' + (key === item.aisle ? ' selected' : '') + '>' +
+              esc(name) + '</option>').join('') +
+          '</select></div></div>' +
+          '<button class="btn primary block" data-act="extra-save" data-id="' + item.id + '">Enregistrer</button>';
+      }
+    });
+  }
 
   function shopCount() {
     const left = Store.groceries().filter(e => !e.checked).length;
@@ -348,17 +382,16 @@
     shopTimers[id] = setTimeout(function () {
       delete shopTimers[id];
       if (!Store.removeCheckedGrocery(id) || route().name !== 'courses') return;
-      // on retire la ligne sans redessiner la page, pour ne pas perdre le défilement
-      const row = view.querySelector('.shop-row[data-id="' + id + '"]');
-      if (!row) return;
-      row.remove();
-      if (!view.querySelector('.shop-row')) refreshShopList();
+      if (document.getElementById('shop-list')) refreshShopList();
     }, SHOP_REMOVE_DELAY);
   }
 
   function shoppingAsText() {
     let out = 'Courses\n';
-    Store.groceries().forEach(e => { out += (e.checked ? '[x] ' : '[ ] ') + e.label + '\n'; });
+    Store.groceriesByAisle().forEach(g => {
+      out += '\n' + g.label + '\n';
+      g.items.forEach(e => { out += (e.checked ? '[x] ' : '[ ] ') + e.label + '\n'; });
+    });
     return out;
   }
 
@@ -436,7 +469,7 @@
         '<span class="sub">Recettes, menus, courses et ingrédients personnalisés</span></span></button>' +
       '</div>';
 
-    html += '<div class="hint center" style="margin-top:22px">Nutri · données locales · v1.4</div>';
+    html += '<div class="hint center" style="margin-top:22px">Nutri · données locales · v1.5</div>';
 
     setTop('Paramètres', '', '');
     return html;
@@ -913,12 +946,34 @@
       case 'extra-toggle': {
         const item = Store.toggleGrocery(id);
         if (!item) break;
-        t.classList.toggle('done', item.checked);
+        t.closest('.shop-row').classList.toggle('done', item.checked);
         t.setAttribute('aria-checked', String(item.checked));
         clearTimeout(shopTimers[id]);
         delete shopTimers[id];
         if (item.checked) scheduleExtraRemoval(id);
         document.getElementById('shop-count').textContent = shopCount();
+        break;
+      }
+
+      case 'pick-aisle':
+        Store.addGrocery(sheetCtl.label, id);
+        closeSheet();
+        refreshShopList();
+        document.getElementById('shop-input').focus();   // prêt pour l'article suivant
+        break;
+
+      case 'extra-edit': {
+        const item = Store.groceries().find(g => g.id === id);
+        if (item) openGroceryEdit(item);
+        break;
+      }
+
+      case 'extra-save': {
+        const label = document.getElementById('grocery-label').value.trim();
+        if (!label) { alert('Donne un nom à l\'article.'); break; }
+        Store.updateGrocery(id, label, document.getElementById('grocery-aisle').value);
+        closeSheet();
+        refreshShopList();
         break;
       }
 
