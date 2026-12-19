@@ -3,7 +3,7 @@
    mise à jour en arrière-plan pour la prochaine ouverture.
    Après avoir modifié un fichier, incrémente CACHE pour forcer le rafraîchissement. */
 
-const CACHE = 'nutri-v7';
+const CACHE = 'nutri-v8';
 
 const ASSETS = [
   './',
@@ -22,7 +22,9 @@ const ASSETS = [
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())
+    // cache: 'reload' ignore le cache HTTP du navigateur : GitHub Pages y laisse les
+    // fichiers 10 minutes, et une mise à jour s'installerait avec les anciens.
+    caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())
   );
 });
 

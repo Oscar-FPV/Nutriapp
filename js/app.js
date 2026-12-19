@@ -610,7 +610,7 @@
         '<span class="sub">Recettes, planning et ingrédients personnalisés</span></span></button>' +
       '</div>';
 
-    html += '<div class="hint center" style="margin-top:22px">Nutri · données locales · v1.1</div>';
+    html += '<div class="hint center" style="margin-top:22px">Nutri · données locales · v1.2</div>';
 
     setTop('Réglages', '', '');
     return html;
@@ -1628,9 +1628,20 @@
     toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
   }
 
+  /* Une nouvelle version est installée : on recharge pour l'afficher, mais jamais
+     pendant une saisie (ce sera fait au changement de page suivant). */
+  let updateReady = false;
+
+  function applyUpdate() {
+    if (!updateReady || sheetCtl || route().name === 'recette-edit') return;
+    updateReady = false;
+    Store.persist();
+    location.reload();
+  }
+
   /* ============================ démarrage ============================ */
 
-  window.addEventListener('hashchange', function () { closeSheet(); render(); });
+  window.addEventListener('hashchange', function () { closeSheet(); render(); applyUpdate(); });
 
   Store.load();
   // l'app s'ouvre toujours sur la journée en cours
@@ -1659,7 +1670,17 @@
   Sync.init();
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(function () { /* hors-ligne non critique */ });
+    const sw = navigator.serviceWorker;
+    const updating = !!sw.controller;   // faux à la toute première visite : rien à recharger
+    sw.addEventListener('controllerchange', function () {
+      if (updating) { updateReady = true; applyUpdate(); }
+    });
+    sw.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+      // sur iPhone l'app est souvent reprise sans être rechargée : on vérifie à chaque retour
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') reg.update().catch(function () {});
+      });
+    }).catch(function () { /* hors-ligne non critique */ });
   }
 
   // Demande au navigateur de ne pas purger le stockage local
