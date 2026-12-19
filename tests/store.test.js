@@ -34,6 +34,7 @@ function oldState(recipes, weeks) {
   s.weeks = weeks || {};
   s.meta = { weeks: {}, slots: {}, shopping: {}, settings: 0 };
   s.settings = { defaultPortions: 2 };
+  delete s.menus;
   const fresh = ['ing_s_merguez', 'ing_s_navet', 'ing_s_vin_rouge', 'ing_s_burrata'];
   s.ingredients = s.ingredients.filter(i => !fresh.includes(i.id));
   return s;
@@ -131,46 +132,78 @@ test('deux téléphones convergent sans doublon', () => {
   assert.deepEqual(byId(a.Store.state), byId(b.Store.state));
 });
 
-test('fusion : deux créneaux différents, dont la collation, sont conservés', () => {
-  const a = phone(), b = phone();
-  a.Store.week('2026-W50').lun.coll.push({ ing: 'ing_s_banane', qty: 1, measure: 'pièce' });
-  a.Store.touchSlot('2026-W50', 'lun', 'coll');
-  b.Store.week('2026-W50').lun.soir.push({ rid: 'rec_s_pizza', port: 1 });
-  b.Store.touchSlot('2026-W50', 'lun', 'soir');
-  sync(a, b);
-  assert.equal(b.Store.week('2026-W50').lun.coll.length, 1);
-  assert.equal(b.Store.week('2026-W50').lun.soir.length, 1);
-});
-
-test('un aliment seul compte dans les macros', () => {
-  const p = phone(), wk = '2026-W50';
-  p.Store.week(wk).lun.coll.push({ ing: 'ing_s_banane', qty: 2, measure: 'pièce' });
-  assert.equal(Math.round(p.Store.dayMacros(wk, 'lun').kcal), 214); // 240 g × 89
-  assert.ok(p.Store.ingredientPlanned('ing_s_banane'));
-});
-
-test('anciennes données : objectifs ajoutés, objectifs synchronisés', () => {
-  const a = phone(oldState([])), b = phone();
-  assert.equal(a.Store.state.settings.goals.kcal, 0);
-  a.Store.state.settings.goals.kcal = 2000;
-  a.Store.touchSettings();
-  sync(a, b);
-  assert.equal(b.Store.state.settings.goals.kcal, 2000);
-});
-
 test('données illisibles : une copie de secours est gardée', () => {
   const p = phone({ ingredients: 3 });
   assert.equal(p.mem.get('nutri.data.v1.secours'), '{"ingredients":3}');
 });
 
-test('courses : seulement les articles ajoutés à la main, rangés par rayon', () => {
-  const p = phone(), wk = '2026-W50';
-  p.Store.week(wk).lun.midi.push({ rid: 'rec_s_pizza', port: 2 });
-  assert.equal(p.Store.shoppingList(wk).length, 0);
-  p.Store.shoppingState(wk).extras.push(
-    { id: 'a', label: 'Papier toilette', cat: 'autre' }, { id: 'b', label: '2 tomates' });
-  assert.deepEqual(plain(p.Store.shoppingList(wk)).map(g => [g.cat, g.extras[0].id]), [['legumes', 'b'], ['autre', 'a']]);
-  p.Store.removeExtra(wk, 'b');
-  assert.equal(p.Store.shoppingList(wk).length, 1);
-  assert.ok(p.Store.state.meta.shopping[wk] > 0);
+const W = '2026-W50';
+const names = p => plain(p.Store.menu(W).map(t => p.Store.recipe(t.rid).name));
+
+test('menu : ajout dans l\'ordre, retrait, semaine suivante vierge', () => {
+  const p = phone();
+  assert.deepEqual(names(p), []);
+  p.Store.addToMenu(W, 'rec_s_ramen');
+  p.Store.addToMenu(W, 'rec_s_pizza');
+  assert.deepEqual(names(p).sort(), ['Pizza', 'Ramen']);
+  p.Store.removeFromMenu(W, p.Store.menu(W).find(t => t.rid === 'rec_s_ramen').id);
+  assert.deepEqual(names(p), ['Pizza']);
+  assert.equal(p.Store.menu('2026-W51').length, 0);
+  p.Store.clearMenu(W);
+  assert.deepEqual(names(p), []);
+});
+
+test('menu : l\'ancien planning devient des tuiles, sans répétition', () => {
+  const w = plain(phone().Store.emptyWeek());
+  w.lun.midi = [{ rid: 'rec_1', port: 1 }];
+  w.mar.soir = [{ rid: 'rec_1', port: 2 }, { rid: 'rec_2', port: 1 }, { ing: 'ing_s_banane', qty: 1, measure: '' }];
+  const old = oldState([blank('rec_1', 'Couscous'), blank('rec_2', 'Pizza')], { [W]: w });
+  const a = phone(old), b = phone(old);
+  assert.deepEqual(names(a), ['Couscous', 'Pizza']);
+  sync(a, b);
+  assert.deepEqual(names(b), ['Couscous', 'Pizza']);
+  // une tuile retirée ne revient pas au rechargement
+  a.Store.clearMenu(W);
+  assert.deepEqual(names(phone(plain(a.Store.state))), []);
+});
+
+test('menu : deux téléphones complètent la même semaine', () => {
+  const a = phone(), b = phone();
+  a.Store.addToMenu(W, 'rec_s_ramen');
+  sync(a, b);
+  b.Store.addToMenu(W, 'rec_s_pizza');
+  a.Store.clearMenu(W);
+  sync(a, b); sync(b, a);
+  assert.deepEqual(names(a), ['Pizza']);
+  assert.deepEqual(names(b), ['Pizza']);
+});
+
+test('menu : un téléphone resté sur l\'ancienne version n\'efface rien', () => {
+  const a = phone();
+  a.Store.addToMenu(W, 'rec_s_ramen');
+  const old = plain(phone().Store.state);
+  delete old.menus;
+  a.Store.applyState(a.Store.mergeWith(old));
+  assert.deepEqual(names(a), ['Ramen']);
+});
+
+test('menu : une recette supprimée disparaît, une recette fusionnée suit', () => {
+  const a = phone();
+  a.Store.addToMenu(W, 'rec_s_ramen');
+  a.Store.addToMenu(W, 'rec_s_couscous');
+  a.Store.deleteRecipe('rec_s_ramen');
+  assert.deepEqual(names(a), ['Couscous']);
+  sync(phone(oldState([blank('rec_1', 'Couscous')])), a);
+  assert.equal(a.Store.menu(W)[0].rid, 'rec_1');
+});
+
+test('courses : liste simple dans l\'ordre d\'ajout', () => {
+  const p = phone();
+  p.Store.addToMenu(W, 'rec_s_pizza');
+  assert.equal(p.Store.shoppingList(W).length, 0);
+  p.Store.shoppingState(W).extras.push({ id: 'a', label: 'Savon' }, { id: 'b', label: 'Ail' });
+  assert.deepEqual(plain(p.Store.shoppingList(W)).map(e => e.id), ['a', 'b']);
+  p.Store.removeExtra(W, 'a');
+  assert.equal(p.Store.shoppingList(W).length, 1);
+  assert.ok(p.Store.state.meta.shopping[W] > 0);
 });

@@ -112,8 +112,6 @@ const Store = (function () {
     };
   }
 
-  function defaultGoals() { return { kcal: 0, prot: 0, gluc: 0, lip: 0 }; } // 0 = pas d'objectif
-
   function seedState() {
     return applyLibrary({
       schema: SCHEMA,
@@ -122,7 +120,8 @@ const Store = (function () {
       recipes: [],
       weeks: {},
       shopping: {},
-      settings: { defaultPortions: 2, goals: defaultGoals() },
+      menus: {},
+      settings: { defaultPortions: 2 },
       meta: { weeks: {}, slots: {}, shopping: {}, settings: 0, library: 0 }
     });
   }
@@ -155,7 +154,6 @@ const Store = (function () {
     data.weeks = data.weeks || {};
     data.shopping = data.shopping || {};
     data.settings = Object.assign({ defaultPortions: 2 }, data.settings || {});
-    data.settings.goals = Object.assign(defaultGoals(), data.settings.goals || {});
     data.meta = data.meta || {};
     data.meta.weeks = data.meta.weeks || {};
     data.meta.slots = data.meta.slots || {};
@@ -165,8 +163,25 @@ const Store = (function () {
     if ((data.schema || 1) < 2) alignSeedIds(data);
     data.schema = SCHEMA;
 
+    if (!data.menus) data.menus = menusFromWeeks(data.weeks);
+
     purgeTombstones(data);
     return applyLibrary(data);
+  }
+
+  /* Ancien planning jour par jour → une simple liste de recettes par semaine.
+     Les id dépendent du contenu : deux téléphones obtiennent les mêmes tuiles. */
+  function menusFromWeeks(weeks) {
+    const menus = {};
+    Object.keys(weeks).forEach(wk => {
+      const rids = [];
+      DAYS.forEach(([dk]) => MEALS.forEach(([mk]) => {
+        const day = weeks[wk][dk];
+        ((day && day[mk]) || []).forEach(e => { if (e.rid && rids.indexOf(e.rid) < 0) rids.push(e.rid); });
+      }));
+      if (rids.length) menus[wk] = rids.map((rid, i) => ({ id: 'm_' + rid, rid: rid, at: i, up: 0 }));
+    });
+    return menus;
   }
 
   /* ---------------- bibliothèque de recettes ---------------- */
@@ -248,6 +263,7 @@ const Store = (function () {
       const day = data.weeks[wk][dk];
       ((day && day[mk]) || []).forEach(e => { if (e.rid === fromId) e.rid = toId; });
     })));
+    Object.keys(data.menus).forEach(wk => data.menus[wk].forEach(t => { if (t.rid === fromId) t.rid = toId; }));
   }
 
   function libraryItems(data, lib) {
@@ -322,6 +338,7 @@ const Store = (function () {
     const alive = x => !(x.del && (x.up || 0) < limit);
     data.ingredients = data.ingredients.filter(alive);
     data.recipes = data.recipes.filter(alive);
+    Object.keys(data.menus).forEach(wk => { data.menus[wk] = data.menus[wk].filter(alive); });
   }
 
   /* ---------------- sauvegarde ---------------- */
@@ -384,11 +401,27 @@ const Store = (function () {
     return w;
   }
 
-  function hasWeekContent(key) {
-    const w = state.weeks[key];
-    if (!w) return false;
-    return DAYS.some(([dk]) => MEALS.some(([mk]) => ((w[dk] && w[dk][mk]) || []).length));
+  /* ---------------- menu de la semaine ---------------- */
+
+  /* Tuiles { id, rid, at, up } dans l'ordre d'ajout. Une tuile dont la recette
+     a été supprimée n'est pas affichée. */
+  function menu(key) {
+    return live(state.menus[key] || []).filter(t => recipe(t.rid))
+      .sort((a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1));
   }
+
+  function addToMenu(key, rid) {
+    if (!state.menus[key]) state.menus[key] = [];
+    state.menus[key].push({ id: uid('m'), rid: rid, at: now(), up: now() });
+    save();
+  }
+
+  function removeFromMenu(key, id) {
+    state.menus[key] = (state.menus[key] || []).map(t => (t.id === id ? { id: id, del: true, up: now() } : t));
+    save();
+  }
+
+  function clearMenu(key) { menu(key).forEach(t => removeFromMenu(key, t.id)); }
 
   function shoppingState(key) {
     if (!state.shopping[key]) state.shopping[key] = { checked: {}, extras: [] };
@@ -461,42 +494,10 @@ const Store = (function () {
     return { total: total, per: scaleMacros(total, 1 / portions) };
   }
 
-  /* Une entrée du planning est soit une recette { rid, port },
-     soit un aliment seul { ing, qty, measure }. */
-  function entryMacros(e) {
-    if (e.ing) return lineMacros(e);
-    const rec = recipe(e.rid);
-    return rec ? scaleMacros(recipeMacros(rec).per, Number(e.port) || 1) : zeroMacros();
-  }
-
-  function mealMacros(entries) {
-    return (entries || []).reduce((acc, e) => addMacros(acc, entryMacros(e)), zeroMacros());
-  }
-
-  function ingredientPlanned(id) {
-    return Object.keys(state.weeks).some(wk => DAYS.some(([dk]) => MEALS.some(([mk]) => {
-      const day = state.weeks[wk][dk];
-      return ((day && day[mk]) || []).some(e => e.ing === id);
-    })));
-  }
-
-  function dayMacros(weekK, dayKey) {
-    const w = week(weekK);
-    return MEALS.reduce((acc, [mk]) => addMacros(acc, mealMacros(w[dayKey][mk])), zeroMacros());
-  }
-
   /* ---------------- liste de courses ---------------- */
 
-  /* Articles ajoutés à la main, regroupés par rayon. */
-  function shoppingList(weekK) {
-    const extras = shoppingState(weekK).extras;
-    return SEED_CATEGORIES.map(([catKey, label]) => ({
-      cat: catKey,
-      label: label,
-      extras: extras.filter(e => extraCat(e) === catKey)
-                    .sort((a, b) => a.label.localeCompare(b.label, 'fr'))
-    })).filter(g => g.extras.length);
-  }
+  // Articles à acheter, dans l'ordre d'ajout
+  function shoppingList(weekK) { return shoppingState(weekK).extras; }
 
   function removeExtra(weekK, id) {
     const sh = shoppingState(weekK);
@@ -505,42 +506,9 @@ const Store = (function () {
     save();
   }
 
-  // Un rayon inconnu (ancienne sauvegarde, import) tombe dans « Autre » au lieu de disparaître.
-  function knownCat(cat) {
-    return SEED_CATEGORIES.some(c => c[0] === cat) ? cat : 'autre';
-  }
-
-  function extraCat(e) {
-    return knownCat(e.cat || guessCategory(e.label));
-  }
-
   function fold(str) {
     return String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .replace(/œ/g, 'oe').replace(/[^a-z0-9]+/g, ' ').trim();
-  }
-
-  /* Devine le rayon d'un article libre d'après la base d'ingrédients :
-     « 2 tomates » → Fruits & légumes, « lait demi-écrémé » → Crèmerie. */
-  function guessCategory(label) {
-    const words = fold(label).split(' ').filter(Boolean).map(w => w.replace(/(s|x)$/, ''));
-    if (!words.length) return 'autre';
-    const text = ' ' + words.join(' ') + ' ';
-    const names = ingredients().map(ing => ({
-      ing: ing,
-      name: ' ' + fold(ing.name).split(' ').filter(Boolean).map(w => w.replace(/(s|x)$/, '')).join(' ') + ' '
-    }));
-    // D'abord un ingrédient cité en entier (« lait » dans « lait demi-écrémé »)…
-    let best = null;
-    names.forEach(n => {
-      if (n.name.trim() && text.indexOf(n.name) >= 0 && (!best || n.name.length > best.name.length)) best = n;
-    });
-    // …sinon un ingrédient qui contient ce qui est tapé (« poulet » → « Blanc de poulet »)
-    if (!best) {
-      names.forEach(n => {
-        if (n.name.indexOf(text) >= 0 && (!best || n.name.length < best.name.length)) best = n;
-      });
-    }
-    return best ? knownCat(best.ing.cat) : 'autre';
   }
 
   function catLabel(key) {
@@ -620,6 +588,11 @@ const Store = (function () {
       weekMeta[k] = Math.max((lm.weeks || {})[k] || 0, (rm.weeks || {})[k] || 0);
     });
 
+    const menus = {};
+    Object.keys(Object.assign({}, local.menus, remote.menus)).forEach(k => {
+      menus[k] = mergeById((local.menus || {})[k], (remote.menus || {})[k]);
+    });
+
     const shop = mergeKeyed(local.shopping, remote.shopping || {}, lm.shopping, rm.shopping);
     const settingsRemoteWins = (rm.settings || 0) > (lm.settings || 0);
 
@@ -629,6 +602,7 @@ const Store = (function () {
       ingredients: mergeById(local.ingredients, remote.ingredients),
       recipes: mergeById(local.recipes, remote.recipes),
       weeks: weeks,
+      menus: menus,
       shopping: shop.data,
       settings: settingsRemoteWins ? remote.settings : local.settings,
       meta: {
@@ -690,16 +664,16 @@ const Store = (function () {
     weekKey: weekKey, shiftWeek: shiftWeek, mondayFromKey: mondayFromKey,
     dateOfDay: dateOfDay, todayKeys: todayKeys, emptyWeek: emptyWeek,
     ingredient: ingredient, ingredients: ingredients,
-    ingredientPlanned: ingredientPlanned,
     recipe: recipe, recipes: recipes, isBlankRecipe: isBlankRecipe,
     deleteRecipe: deleteRecipe, deleteIngredient: deleteIngredient,
-    week: week, hasWeekContent: hasWeekContent, shoppingState: shoppingState,
+    week: week, menu: menu, addToMenu: addToMenu, removeFromMenu: removeFromMenu, clearMenu: clearMenu,
+    shoppingState: shoppingState,
     touch: touch, touchWeek: touchWeek, touchSlot: touchSlot,
     touchShopping: touchShopping, touchSettings: touchSettings,
     lineBase: lineBase, lineMacros: lineMacros,
-    recipeMacros: recipeMacros, entryMacros: entryMacros, mealMacros: mealMacros, dayMacros: dayMacros,
+    recipeMacros: recipeMacros,
     addMacros: addMacros, zeroMacros: zeroMacros, scaleMacros: scaleMacros,
-    shoppingList: shoppingList, removeExtra: removeExtra, catLabel: catLabel, guessCategory: guessCategory,
+    shoppingList: shoppingList, removeExtra: removeExtra, catLabel: catLabel,
     mergeWith: mergeWith, applyState: applyState, fingerprint: fingerprint,
     exportJSON: exportJSON, importJSON: importJSON, reset: reset
   });

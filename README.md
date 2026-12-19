@@ -6,22 +6,17 @@ dans le navigateur du téléphone.
 
 ## Fonctions
 
-- **Planning** — deux vues, permutables depuis la barre du haut :
-  - *Jour* (écran d'accueil) : la journée en cours, ses repas, la collation et le total de
-    macros, avec la progression vers tes objectifs. Un appui sur un plat ouvre directement sa recette ; le `⋯` sert à
-    changer les portions ou à le retirer. Flèches ‹ › pour changer de jour.
-  - *Semaine* : les 7 jours d'un coup pour organiser les repas, navigation d'une
-    semaine à l'autre avec historique et duplication.
+- **Planning** (écran d'accueil) — les recettes de la semaine en tuiles, sans jour ni
+  ordre. La tuile ＋ ouvre la liste des recettes, un appui sur une tuile affiche la
+  recette, la croix la retire. Les flèches ‹ › changent de semaine.
 - **Recettes** — ingrédients avec quantités (g/ml ou unités pratiques : pièce,
   c. à s., tranche…), préparation en étapes numérotées, macros calculées
   automatiquement par portion et au total. Par défaut une recette vaut 2 portions.
   Une bibliothèque de 34 recettes est fournie : elle complète aussi les recettes du
   même nom restées vides, sans créer de doublon ni toucher à celles déjà remplies.
-- **Aliments seuls** — un fruit ou un yaourt s'ajoute au planning sans recette.
-- **Courses** — liste remplie à la main, une par semaine. Chaque article se range
-  dans son rayon. Cocher un article le supprime après 4 secondes ; le décocher avant
-  annule. Copie de la liste en texte.
-- **Réglages** — objectifs quotidiens (calories, macros), gestion des ingrédients (base pré-remplie d'environ 180 aliments),
+- **Courses** — une liste simple par semaine, remplie à la main depuis le champ du
+  haut. Cocher un article le supprime après 4 secondes ; le décocher avant annule.
+- **Réglages** — gestion des ingrédients (base pré-remplie d'environ 180 aliments),
   synchronisation entre appareils, export / import d'une sauvegarde JSON, remise à zéro.
 
 ## Synchronisation entre deux téléphones
@@ -50,11 +45,11 @@ et le plus récent gagne :
 | Élément | Granularité |
 |---|---|
 | Recette, ingrédient | par élément (une suppression reste une suppression) |
-| Planning | par créneau (jour × repas) — deux téléphones peuvent remplir des jours différents de la même semaine sans se marcher dessus |
+| Planning | par tuile : deux téléphones peuvent compléter la même semaine |
 | Liste de courses | par semaine |
 
 **Sécurité** — un gist secret n'est pas listé publiquement, mais toute personne qui
-a son lien peut le lire : ne pas le partager. le jeton est rangé à part (clé `nutri.sync.v1`) : il n'apparaît ni
+a son lien peut le lire : ne pas le partager. Le jeton est rangé à part (clé `nutri.sync.v1`) : il n'apparaît ni
 dans le gist, ni dans les sauvegardes exportées. Il ne donne accès qu'aux gists
 du compte, rien d'autre. En cas de perte d'un téléphone, révoquer le jeton depuis
 github.com/settings/tokens suffit. « Déconnecter cet appareil » efface le jeton

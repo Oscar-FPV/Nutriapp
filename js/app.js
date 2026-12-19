@@ -58,32 +58,6 @@
       ' <span class="badge-cat">(' + n0(Store.lineBase(it)) + ' ' + ing.unit + ')</span>';
   }
 
-  // Nom et détail d'une entrée du planning, recette ou aliment seul (HTML échappé)
-  function entryInfo(e) {
-    const kcal = n0(Store.entryMacros(e).kcal) + ' kcal';
-    if (e.ing) {
-      const ing = Store.ingredient(e.ing);
-      return ing ? { name: esc(ing.name), sub: itemQty(e, ing) + ' · ' + kcal }
-                 : { name: '—', sub: 'aliment supprimé' };
-    }
-    const rec = Store.recipe(e.rid);
-    const port = Number(e.port) || 1;
-    return rec ? { name: esc(rec.name), sub: n1(port) + ' portion' + (port > 1 ? 's' : '') + ' · ' + kcal, rid: rec.id }
-               : { name: '—', sub: 'recette supprimée' };
-  }
-
-  const GOALS = [['kcal', 'Calories', 'kcal'], ['prot', 'Protéines', 'g'], ['gluc', 'Glucides', 'g'], ['lip', 'Lipides', 'g']];
-
-  // Barres de progression vers les objectifs définis dans Réglages
-  function goalBars(m) {
-    const goals = Store.state.settings.goals;
-    return GOALS.filter(g => goals[g[0]] > 0).map(([k, label, unit]) =>
-      '<div class="goal"><div class="goal-head"><span>' + label + '</span>' +
-      '<span>' + n0(m[k]) + ' / ' + n0(goals[k]) + ' ' + unit + '</span></div>' +
-      '<div class="progress"><i style="width:' + Math.min(100, m[k] / goals[k] * 100) + '%;background:var(--' + k + ')"></i></div></div>'
-    ).join('');
-  }
-
   function confirmAsk(msg) { return window.confirm(msg); }
 
   /* ============================ routeur ============================ */
@@ -93,24 +67,12 @@
   function go(hash) { location.hash = hash; }
 
   function route() {
-    const raw = (location.hash || '#/semaine').replace(/^#/, '');
+    const raw = (location.hash || '#/planning').replace(/^#/, '');
     const parts = raw.split('/').filter(Boolean);
-    return { name: parts[0] || 'semaine', arg: parts[1] || null, sub: parts[2] || null };
+    return { name: parts[0] || 'planning', arg: parts[1] || null, sub: parts[2] || null };
   }
 
-  /* Le jour affiché fait foi pour la vue Jour ; la semaine affichée fait foi
-     pour la vue Semaine et pour les courses. Les deux restent alignés. */
-  let currentDate = new Date();
-  let currentWeek = Store.weekKey(currentDate);
-  let planningMode = 'jour';   // dernière vue du 1er onglet, pour y revenir
-
-  function dayKeyOf(date) { return DAYS[(date.getDay() + 6) % 7][0]; }
-
-  function isToday(date) {
-    const n = new Date();
-    return date.getFullYear() === n.getFullYear() && date.getMonth() === n.getMonth()
-        && date.getDate() === n.getDate();
-  }
+  let currentWeek = Store.weekKey(new Date());   // semaine affichée (planning et courses)
 
   function render() {
     const r = route();
@@ -119,14 +81,13 @@
     let html = '';
 
     switch (r.name) {
-      case 'semaine':       planningMode = 'semaine'; html = pageSemaine(); break;
       case 'recettes':      html = pageRecettes(); break;
       case 'recette':       html = pageRecetteDetail(r.arg); break;
       case 'recette-edit':  html = pageRecetteEdit(); break;
       case 'courses':       html = pageCourses(); break;
       case 'reglages':      html = pageReglages(); break;
       case 'ingredients':   html = pageIngredients(); break;
-      default:              planningMode = 'jour'; html = pageJour();
+      default:              html = pagePlanning();
     }
 
     view.innerHTML = html;
@@ -137,7 +98,6 @@
 
   function syncTabs(name) {
     const map = {
-      jour: 'planning', semaine: 'planning',
       recettes: 'recettes', recette: 'recettes', 'recette-edit': 'recettes',
       courses: 'courses', reglages: 'reglages', ingredients: 'reglages'
     };
@@ -145,9 +105,6 @@
     document.querySelectorAll('.tab').forEach(t => {
       t.classList.toggle('active', t.dataset.tab === active);
     });
-    // l'onglet Planning ramène sur la vue qu'on consultait
-    const first = document.querySelector('.tab[data-tab="planning"]');
-    if (first) first.setAttribute('href', '#/' + planningMode);
   }
 
   function setTop(title, left, right) {
@@ -157,67 +114,7 @@
     tbRight.innerHTML = right || '';
   }
 
-  // Bascule Jour / Semaine, affichée au centre de la barre du haut
-  function segmented(mode) {
-    return '<span class="seg">' +
-      '<button data-act="mode-jour" class="' + (mode === 'jour' ? 'on' : '') + '">Jour</button>' +
-      '<button data-act="mode-semaine" class="' + (mode === 'semaine' ? 'on' : '') + '">Semaine</button>' +
-      '</span>';
-  }
-
-  /* ============================ page : jour ============================ */
-
-  function pageJour() {
-    const wk = Store.weekKey(currentDate);
-    currentWeek = wk;
-    const dk = dayKeyOf(currentDate);
-    const w = Store.week(wk);
-    const today = isToday(currentDate);
-
-    const label = fmtDate(currentDate, { weekday: 'long', day: 'numeric', month: 'long' });
-    const titled = label.charAt(0).toUpperCase() + label.slice(1);
-
-    let html = '<div class="weeknav">' +
-      '<button class="nav-btn" data-act="day-prev" aria-label="Jour précédent">‹</button>' +
-      '<div class="label">' + esc(titled) +
-        '<small>' + (today ? 'Aujourd\'hui' : esc(weekLabel(wk))) + '</small>' +
-      '</div>' +
-      '<button class="nav-btn" data-act="day-next" aria-label="Jour suivant">›</button>' +
-      '</div>';
-
-    const dm = Store.dayMacros(wk, dk);
-    html += '<div class="card" style="padding:14px">' +
-      macroCards(dm, dm.kcal > 0 ? 'total de la journée' : 'aucun repas planifié') + goalBars(dm) +
-      '</div>';
-
-    MEALS.forEach(([mk, mLabel]) => {
-      const entries = w[dk][mk] || [];
-      html += '<div class="section-title">' + mLabel + '</div><div class="card">';
-
-      entries.forEach((e, i) => {
-        const info = entryInfo(e);
-        const inner = '<span class="title">' + info.name + '</span><span class="sub">' + info.sub + '</span>';
-        html += '<div class="row static">' +
-          (info.rid
-            ? '<button class="grow rowbtn" data-act="day-entry" data-id="' + info.rid + '">' + inner + '</button>'
-            : '<span class="grow">' + inner + '</span>') +
-          '<button class="dots" data-act="meal-entry" data-day="' + dk + '" data-meal="' + mk + '" data-i="' + i + '" ' +
-            'aria-label="Modifier ce repas">⋯</button>' +
-          '</div>';
-      });
-
-      html += '<button class="row" data-act="meal-add" data-day="' + dk + '" data-meal="' + mk + '">' +
-        '<span class="grow"><span class="title" style="color:var(--accent)">＋ Ajouter</span></span></button>';
-      html += '</div>';
-    });
-
-    setTop(segmented('jour'),
-      today ? '' : '<button class="tb-btn" data-act="day-today">Aujourd\'hui</button>',
-      '');
-    return html;
-  }
-
-  /* ============================ page : semaine ============================ */
+  /* ============================ page : planning ============================ */
 
   function weekLabel(key) {
     const mon = Store.mondayFromKey(key);
@@ -227,65 +124,30 @@
     return 'Semaine du ' + a + ' au ' + fmtDate(sun) + ' ' + sun.getFullYear();
   }
 
-  const MEAL_SHORT = { pdj: 'P.déj', midi: 'Midi', coll: 'Coll.', soir: 'Soir' };
-
-  function pageSemaine() {
-    const wk = currentWeek;
-    const today = Store.todayKeys();
-    const w = Store.week(wk);
-
-    let weekTotal = Store.zeroMacros();
-    let daysWithFood = 0;
-    DAYS.forEach(([dk]) => {
-      const m = Store.dayMacros(wk, dk);
-      if (m.kcal > 0) daysWithFood++;
-      weekTotal = Store.addMacros(weekTotal, m);
-    });
-
-    let html = '<div class="weeknav">' +
+  function weekNav(small) {
+    return '<div class="weeknav">' +
       '<button class="nav-btn" data-act="week-prev" aria-label="Semaine précédente">‹</button>' +
-      '<div class="label">' + esc(weekLabel(wk)) +
-        (daysWithFood ? '<small>Ø ' + n0(weekTotal.kcal / daysWithFood) + ' kcal / jour rempli</small>'
-                      : '<small>Aucun repas planifié</small>') +
-      '</div>' +
+      '<div class="label">' + esc(weekLabel(currentWeek)) + small + '</div>' +
       '<button class="nav-btn" data-act="week-next" aria-label="Semaine suivante">›</button>' +
       '</div>';
+  }
 
-    DAYS.forEach(([dk, dLabel]) => {
-      const date = Store.dateOfDay(wk, dk);
-      const isToday = (wk === today.week && dk === today.day);
-      const dm = Store.dayMacros(wk, dk);
+  function pagePlanning() {
+    const thisWeek = Store.weekKey(new Date());
+    const when = currentWeek === thisWeek ? 'Cette semaine'
+      : currentWeek === Store.shiftWeek(thisWeek, 1) ? 'Semaine prochaine' : '';
 
-      html += '<div class="card' + (isToday ? ' today' : '') + '">' +
-        '<div class="day-head">' +
-          '<span class="d-name">' + dLabel + '</span>' +
-          '<span class="d-date">' + esc(fmtDate(date, { day: 'numeric', month: 'short' })) + '</span>' +
-          (dm.kcal > 0 ? '<span class="d-macro macro-inline">' + macroLine(dm) + '</span>' : '') +
+    let html = weekNav(when ? '<small>' + when + '</small>' : '') + '<div class="tiles">';
+    Store.menu(currentWeek).forEach(t => {
+      const name = esc(Store.recipe(t.rid).name);
+      html += '<div class="tile">' +
+        '<button class="tile-open" data-act="recipe-open" data-id="' + t.rid + '"><span>' + name + '</span></button>' +
+        '<button class="tile-del" data-act="menu-remove" data-id="' + t.id + '" aria-label="Retirer ' + name + '"><i>✕</i></button>' +
         '</div>';
-
-      MEALS.forEach(([mk, mLabel]) => {
-        const entries = w[dk][mk] || [];
-        html += '<div class="meal">' +
-          '<div class="m-label">' + MEAL_SHORT[mk] + '</div>' +
-          '<div class="m-body">';
-
-        entries.forEach((e, i) => {
-          const info = entryInfo(e);
-          html += '<button class="chip" data-act="meal-entry" data-day="' + dk + '" data-meal="' + mk + '" data-i="' + i + '">' +
-            '<span class="c-name">' + info.name + '</span>' +
-            '<span class="c-meta">' + info.sub + '</span>' +
-            '</button>';
-        });
-
-        html += '<button class="add-meal" data-act="meal-add" data-day="' + dk + '" data-meal="' + mk + '" ' +
-                'aria-label="Ajouter au ' + mLabel + '">＋ Ajouter</button>';
-        html += '</div></div>';
-      });
-
-      html += '</div>';
     });
+    html += '<button class="tile tile-add" data-act="menu-add" aria-label="Ajouter une recette">＋</button></div>';
 
-    setTop(segmented('semaine'), '', '<button class="tb-btn" data-act="week-menu">•••</button>');
+    setTop('Planning', '', '');
     return html;
   }
 
@@ -363,13 +225,13 @@
     }
 
     html += '<div class="btn-row" style="margin-top:16px">' +
-      '<button class="btn primary" data-act="recipe-plan" data-id="' + rec.id + '">Ajouter au planning</button>' +
+      '<button class="btn primary" data-act="recipe-plan" data-id="' + rec.id + '">Ajouter à ma semaine</button>' +
       '</div>' +
       '<button class="btn block" data-act="recipe-duplicate" data-id="' + rec.id + '">Dupliquer</button>' +
       '<button class="btn block danger" data-act="recipe-delete" data-id="' + rec.id + '" style="margin-top:8px">Supprimer la recette</button>';
 
     setTop(rec.name,
-      '<button class="tb-btn" data-act="back">‹ Recettes</button>',
+      '<button class="tb-btn" data-act="back">‹ Retour</button>',
       '<button class="tb-btn strong" data-act="recipe-edit" data-id="' + rec.id + '">Modifier</button>');
     return html;
   }
@@ -451,44 +313,51 @@
   /* ============================ page : courses ============================ */
 
   function pageCourses() {
-    const wk = currentWeek;
-    const groups = Store.shoppingList(wk);
-
-    let html = '<div class="weeknav">' +
-      '<button class="nav-btn" data-act="week-prev" aria-label="Semaine précédente">‹</button>' +
-      '<div class="label">' + esc(weekLabel(wk)) + '<small id="shop-count">' + shopCount(wk) + '</small></div>' +
-      '<button class="nav-btn" data-act="week-next" aria-label="Semaine suivante">›</button>' +
-      '</div>';
-
-    html += '<div class="card"><button class="row" data-act="extra-add"><span class="grow">' +
-      '<span class="title" style="color:var(--accent)">＋ Ajouter un article</span></span></button></div>';
-
-    if (!groups.length) {
-      html += '<div class="card"><div class="empty"><h3>Rien à acheter</h3>' +
-        '<p>Ajoute un article : il se range tout seul dans son rayon.</p></div></div>';
-    }
-
-    groups.forEach(g => {
-      html += '<div class="shop-group"><div class="section-title">' + esc(g.label) + '</div><div class="card">';
-      g.extras.forEach(e => {
-        html += '<div class="shop-row' + (e.checked ? ' done' : '') + '" role="checkbox" aria-checked="' + !!e.checked + '" ' +
-          'data-act="extra-toggle" data-id="' + e.id + '">' +
-          '<span class="box">✓</span>' +
-          '<span class="s-name">' + esc(e.label) + '</span>' +
-          '</div>';
-        // article coché juste avant de quitter la page ou l'app
-        if (e.checked) scheduleExtraRemoval(wk, e.id);
-      });
-      html += '</div></div>';
-    });
-
-    if (groups.length) {
-      html += '<button class="btn block" data-act="shop-copy" style="margin-top:16px">Copier la liste</button>';
-    }
-
     setTop('Courses', '', '');
-    return html;
+    return weekNav('<small id="shop-count">' + shopCount(currentWeek) + '</small>') +
+      '<form class="card shop-add" id="shop-form">' +
+        '<input type="text" id="shop-input" placeholder="Ajouter un article" aria-label="Ajouter un article" ' +
+          'autocomplete="off" enterkeyhint="done">' +
+        '<button type="submit" class="btn primary">Ajouter</button>' +
+      '</form>' +
+      '<div id="shop-list">' + shopListHtml() + '</div>';
   }
+
+  function shopListHtml() {
+    const wk = currentWeek;
+    const list = Store.shoppingList(wk);
+    if (!list.length) return '<div class="card"><div class="empty"><h3>Rien à acheter</h3></div></div>';
+
+    let html = '<div class="card">';
+    list.forEach(e => {
+      html += '<div class="shop-row' + (e.checked ? ' done' : '') + '" role="checkbox" aria-checked="' + !!e.checked + '" ' +
+        'data-act="extra-toggle" data-id="' + e.id + '">' +
+        '<span class="box">✓</span><span class="s-name">' + esc(e.label) + '</span></div>';
+      // article coché juste avant de quitter la page ou l'app
+      if (e.checked) scheduleExtraRemoval(wk, e.id);
+    });
+    return html + '</div><button class="btn block" data-act="shop-copy" style="margin-top:16px">Copier la liste</button>';
+  }
+
+  // Redessine la liste seule : le champ de saisie garde son texte et le clavier
+  function refreshShopList() {
+    document.getElementById('shop-list').innerHTML = shopListHtml();
+    document.getElementById('shop-count').textContent = shopCount(currentWeek);
+  }
+
+  document.addEventListener('submit', function (e) {
+    if (e.target.id !== 'shop-form') return;
+    e.preventDefault();
+    const input = document.getElementById('shop-input');
+    const label = input.value.trim();
+    input.value = '';
+    input.focus();
+    if (!label) return;
+    Store.shoppingState(currentWeek).extras.push({ id: Store.uid('ex'), label: label, checked: false });
+    Store.touchShopping(currentWeek);
+    Store.save();
+    refreshShopList();
+  });
 
   function shopCount(wk) {
     const left = Store.shoppingState(wk).extras.filter(e => !e.checked).length;
@@ -510,19 +379,14 @@
       // on retire la ligne sans redessiner la page, pour ne pas perdre le défilement
       const row = view.querySelector('.shop-row[data-id="' + id + '"]');
       if (!row) return;
-      const group = row.closest('.shop-group');
       row.remove();
-      if (!group.querySelector('.shop-row')) group.remove();
-      if (!view.querySelector('.shop-row') && !sheetCtl) render();
+      if (!view.querySelector('.shop-row')) refreshShopList();
     }, SHOP_REMOVE_DELAY);
   }
 
   function shoppingAsText() {
     let out = 'Courses — ' + weekLabel(currentWeek) + '\n';
-    Store.shoppingList(currentWeek).forEach(g => {
-      out += '\n' + g.label + '\n';
-      g.extras.forEach(e => { out += (e.checked ? '[x] ' : '[ ] ') + e.label + '\n'; });
-    });
+    Store.shoppingList(currentWeek).forEach(e => { out += (e.checked ? '[x] ' : '[ ] ') + e.label + '\n'; });
     return out;
   }
 
@@ -567,16 +431,9 @@
 
   function pageReglages() {
     const s = Store.state;
-    const weeks = Object.keys(s.weeks).filter(k => Store.hasWeekContent(k)).length;
+    const weeks = Object.keys(s.menus).filter(k => Store.menu(k).length).length;
 
-    const goals = GOALS.filter(g => s.settings.goals[g[0]] > 0)
-      .map(([k, label, unit]) => n0(s.settings.goals[k]) + (k === 'kcal' ? ' kcal' : ' ' + unit + ' ' + label.toLowerCase()));
-
-    let html = '<div class="section-title">Objectifs</div><div class="card list">' +
-      '<button class="row" data-act="goals-edit"><span class="grow">' +
-        '<span class="title">Objectifs quotidiens</span>' +
-        '<span class="sub">' + (goals.length ? goals.join(' · ') : 'Aucun objectif défini') + '</span></span>' +
-        '<span class="chev">›</span></button></div>' + syncSection();
+    let html = syncSection();
 
     html += '<div class="section-title">Données</div><div class="card list">' +
       '<button class="row" data-act="goto-ingredients"><span class="grow">' +
@@ -586,7 +443,7 @@
       '<div class="row static"><span class="grow"><span class="title">Recettes</span>' +
         '<span class="sub">' + s.recipes.length + ' enregistrée' + (s.recipes.length > 1 ? 's' : '') + '</span></span></div>' +
       '<div class="row static"><span class="grow"><span class="title">Semaines planifiées</span>' +
-        '<span class="sub">' + weeks + ' avec au moins un repas</span></span></div>' +
+        '<span class="sub">' + weeks + ' avec au moins une recette</span></span></div>' +
       '</div>';
 
     html += '<div class="section-title">Sauvegarde</div><div class="card list">' +
@@ -610,7 +467,7 @@
         '<span class="sub">Recettes, planning et ingrédients personnalisés</span></span></button>' +
       '</div>';
 
-    html += '<div class="hint center" style="margin-top:22px">Nutri · données locales · v1.2</div>';
+    html += '<div class="hint center" style="margin-top:22px">Nutri · données locales · v1.3</div>';
 
     setTop('Réglages', '', '');
     return html;
@@ -694,41 +551,15 @@
   /* --- sélection d'une recette pour un repas --- */
 
   let pickerQuery = '';
-  let pickerMode = 'recettes';
 
-  function openRecipePicker(dayKey, mealKey) {
+  function openRecipePicker() {
     pickerQuery = '';
-    pickerMode = mealKey === 'coll' ? 'aliments' : 'recettes';
-    const slot = ' data-day="' + dayKey + '" data-meal="' + mealKey + '">';
-    const tab = (mode, label) => '<button data-act="picker-mode" data-id="' + mode + '" class="' +
-      (pickerMode === mode ? 'on' : '') + '">' + label + '</button>';
-    const tabs = () => '<div class="center" style="padding-bottom:10px"><span class="seg">' +
-      tab('recettes', 'Recettes') + tab('aliments', 'Aliments') + '</span></div>';
-
-    const renderFoods = function () {
-      const q = pickerQuery.trim().toLowerCase();
-      const list = Store.ingredients()
-        .filter(i => !q || i.name.toLowerCase().includes(q))
-        .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
-      let h = tabs() + '<div class="search-wrap"><input class="search" type="search" placeholder="Rechercher un aliment" ' +
-        'value="' + esc(pickerQuery) + '" data-act="picker-search" autocomplete="off"></div><div class="card list">';
-      if (!list.length) h += '<div class="empty small">Aucun résultat</div>';
-      list.forEach(i => {
-        h += '<button class="row" data-act="pick-food" data-id="' + i.id + '"' + slot +
-          '<span class="grow"><span class="title">' + esc(i.name) + '</span>' +
-          '<span class="sub">' + n0(i.kcal) + ' kcal / 100 ' + i.unit + '</span></span>' +
-          '<span class="chev">＋</span></button>';
-      });
-      return h + '</div>';
-    };
-
     const render = function () {
-      if (pickerMode === 'aliments') return renderFoods();
       const q = pickerQuery.trim().toLowerCase();
       const list = Store.recipes()
         .filter(r => !q || r.name.toLowerCase().includes(q))
         .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
-      let h = tabs() + '<div class="search-wrap"><input class="search" type="search" placeholder="Rechercher" ' +
+      let h = '<div class="search-wrap"><input class="search" type="search" placeholder="Rechercher" ' +
         'value="' + esc(pickerQuery) + '" data-act="picker-search" autocomplete="off"></div>';
       if (!Store.recipes().length) {
         h += '<div class="empty"><h3>Aucune recette</h3><p>Crée d\'abord une recette dans l\'onglet Recettes.</p></div>';
@@ -738,7 +569,7 @@
       if (!list.length) h += '<div class="empty small">Aucun résultat</div>';
       list.forEach(r => {
         const per = Store.recipeMacros(r).per;
-        h += '<button class="row" data-act="pick-recipe" data-id="' + r.id + '" data-day="' + dayKey + '" data-meal="' + mealKey + '">' +
+        h += '<button class="row" data-act="pick-recipe" data-id="' + r.id + '">' +
           '<span class="grow"><span class="title">' + esc(r.name) + '</span>' +
           '<span class="sub">' + n0(per.kcal) + ' kcal / portion</span></span>' +
           '<span class="chev">＋</span></button>';
@@ -746,94 +577,7 @@
       h += '</div>';
       return h;
     };
-    const mLabel = (MEALS.find(m => m[0] === mealKey) || ['', ''])[1];
-    const dLabel = (DAYS.find(d => d[0] === dayKey) || ['', ''])[1];
-    openSheet({ title: dLabel + ' · ' + mLabel, render: render });
-  }
-
-  /* --- réglage d'un repas déjà planifié --- */
-
-  function openMealEntry(dayKey, mealKey, idx) {
-    const w = Store.week(currentWeek);
-    const entry = (w[dayKey][mealKey] || [])[idx];
-    if (!entry) return;
-    if (entry.ing) { openFoodEntry(dayKey, mealKey, idx); return; }
-    const rec = Store.recipe(entry.rid);
-
-    const render = function () {
-      const port = Number(entry.port) || 1;
-      const per = rec ? Store.recipeMacros(rec).per : Store.zeroMacros();
-      const m = Store.scaleMacros(per, port);
-      return '<div class="card" style="padding:14px">' +
-        '<div style="font-size:17px;font-weight:650;margin-bottom:8px">' + esc(rec ? rec.name : 'Recette supprimée') + '</div>' +
-        '<div class="stepper">' +
-          '<button data-act="port-minus" data-day="' + dayKey + '" data-meal="' + mealKey + '" data-i="' + idx + '">−</button>' +
-          '<span class="val">' + port + '<small>portion' + (port > 1 ? 's' : '') + '</small></span>' +
-          '<button data-act="port-plus" data-day="' + dayKey + '" data-meal="' + mealKey + '" data-i="' + idx + '">＋</button>' +
-        '</div>' +
-        '<div style="margin-top:12px">' + macroCards(m, 'pour ce repas') + '</div>' +
-        '</div>' +
-        (rec ? '<button class="btn block" data-act="recipe-open" data-id="' + rec.id + '">Voir la recette</button>' : '') +
-        '<button class="btn block danger" style="margin-top:8px" data-act="meal-remove" ' +
-          'data-day="' + dayKey + '" data-meal="' + mealKey + '" data-i="' + idx + '">Retirer du planning</button>';
-    };
-    openSheet({ title: 'Repas planifié', render: render });
-  }
-
-  /* --- quantité d'un aliment seul déjà planifié --- */
-
-  function openFoodEntry(dayKey, mealKey, idx) {
-    const entry = Store.week(currentWeek)[dayKey][mealKey][idx];
-    const ing = Store.ingredient(entry.ing);
-    const slot = ' data-day="' + dayKey + '" data-meal="' + mealKey + '" data-i="' + idx + '"';
-
-    openSheet({
-      title: 'Aliment planifié',
-      render: function () {
-        const opts = !ing ? '' : [{ label: '' }].concat(ing.measures || []).map(m =>
-          '<option value="' + esc(m.label) + '"' + ((entry.measure || '') === m.label ? ' selected' : '') + '>' +
-          esc(m.label || ing.unit) + '</option>').join('');
-        return '<div class="card">' +
-          (ing
-            ? '<div class="ing-row"><span class="ing-name">' + esc(ing.name) + '</span>' +
-              '<input class="qty" type="number" inputmode="decimal" step="any" min="0" value="' + esc(entry.qty) + '" ' +
-                'aria-label="Quantité" data-act="food-qty"' + slot + '>' +
-              '<select class="unit" aria-label="Unité" data-act="food-measure"' + slot + '>' + opts + '</select></div>'
-            : '<div class="empty small">Aliment supprimé</div>') +
-          '<div id="food-macros" style="padding:14px">' + macroCards(Store.entryMacros(entry), 'pour cet aliment') + '</div>' +
-          '</div>' +
-          '<button class="btn primary block" data-act="sheet-close">OK</button>' +
-          '<button class="btn block danger" style="margin-top:8px" data-act="meal-remove"' + slot + '>Retirer du planning</button>';
-      }
-    });
-  }
-
-  function updateFoodEntry(t, patch) {
-    const entry = Store.week(currentWeek)[t.dataset.day][t.dataset.meal][Number(t.dataset.i)];
-    if (!entry || !entry.ing) return;
-    Object.assign(entry, patch);
-    Store.touchSlot(currentWeek, t.dataset.day, t.dataset.meal);
-    Store.save();
-    const box = document.getElementById('food-macros');
-    if (box) box.innerHTML = macroCards(Store.entryMacros(entry), 'pour cet aliment');
-  }
-
-  /* --- objectifs quotidiens --- */
-
-  function openGoals() {
-    const goals = Store.state.settings.goals;
-    openSheet({
-      title: 'Objectifs quotidiens',
-      render: function () {
-        return '<div class="card">' + GOALS.map(([k, label, unit]) =>
-            '<div class="field"><label for="goal-' + k + '">' + label + ' (' + unit + ')</label>' +
-            '<input type="number" inputmode="numeric" min="0" step="1" id="goal-' + k + '" ' +
-              'value="' + (goals[k] || '') + '" placeholder="Pas d\'objectif"></div>').join('') +
-          '</div>' +
-          '<div class="hint">Laisse vide ce que tu ne veux pas suivre. La progression s\'affiche dans la vue Jour.</div>' +
-          '<button class="btn primary block" data-act="goals-save">Enregistrer</button>';
-      }
-    });
+    openSheet({ title: 'Choisir une recette', render: render });
   }
 
   /* --- sélection d'un ingrédient (éditeur de recette) --- */
@@ -863,34 +607,6 @@
       return h;
     };
     openSheet({ title: 'Ingrédients', render: render, onOpen: function (c) { c.onPick = onPick; } });
-  }
-
-  /* --- ajout d'un article libre à la liste de courses --- */
-
-  function openExtraForm() {
-    const draft = { label: '', cat: 'autre', catSet: false };
-    const render = function () {
-      return '<div class="card">' +
-        '<div class="field"><label>Article</label><input type="text" value="' + esc(draft.label) + '" data-act="extraf-label" placeholder="Ex. Papier toilette" autocomplete="off"></div>' +
-        '<div class="field"><label>Rayon</label><select data-act="extraf-cat">' +
-          Store.CATEGORIES.map(c => '<option value="' + c[0] + '"' + (draft.cat === c[0] ? ' selected' : '') + '>' + c[1] + '</option>').join('') +
-        '</select></div>' +
-        '</div>' +
-        '<div class="hint">Le rayon est deviné d\'après tes ingrédients ; tu peux le changer.</div>' +
-        '<button class="btn primary block" data-act="extraf-save" style="margin-top:10px">Ajouter à la liste</button>';
-    };
-    const ctl = openSheet({
-      title: 'Ajouter un article',
-      render: render,
-      onOpen: function (c) { c.draft = draft; }
-    });
-    const inp = ctl.body.querySelector('[data-act="extraf-label"]');
-    if (inp) {
-      inp.focus();
-      inp.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') { e.preventDefault(); ctl.body.querySelector('[data-act="extraf-save"]').click(); }
-      });
-    }
   }
 
   /* --- formulaire d'ingrédient (création / édition) --- */
@@ -1013,44 +729,12 @@
     const act = t.dataset.act;
     const id = t.dataset.id;
     const i = t.dataset.i != null ? Number(t.dataset.i) : null;
-    const dayKey = t.dataset.day, mealKey = t.dataset.meal;
 
     switch (act) {
 
       /* ---- navigation ---- */
       case 'back': history.back(); break;
 
-      /* ---- bascule jour / semaine ---- */
-      case 'mode-jour': {
-        // en venant de la semaine : aujourd'hui si on y est, sinon son lundi
-        const todayWeek = Store.weekKey(new Date());
-        currentDate = (currentWeek === todayWeek) ? new Date() : Store.mondayFromKey(currentWeek);
-        go('#/jour');
-        break;
-      }
-
-      case 'mode-semaine':
-        currentWeek = Store.weekKey(currentDate);
-        go('#/semaine');
-        break;
-
-      case 'day-prev':
-      case 'day-next': {
-        const d = new Date(currentDate);
-        d.setDate(d.getDate() + (act === 'day-next' ? 1 : -1));
-        currentDate = d;
-        currentWeek = Store.weekKey(d);
-        render();
-        break;
-      }
-
-      case 'day-today':
-        currentDate = new Date();
-        currentWeek = Store.weekKey(currentDate);
-        render();
-        break;
-
-      case 'day-entry': go('#/recette/' + id); break;
       case 'goto-ingredients': ingQuery = ''; go('#/ingredients'); break;
       case 'sheet-close': dismissSheet(); break;
 
@@ -1058,104 +742,25 @@
       case 'week-prev': currentWeek = Store.shiftWeek(currentWeek, -1); render(); break;
       case 'week-next': currentWeek = Store.shiftWeek(currentWeek, 1); render(); break;
 
-      case 'week-menu':
-        openSheet({
-          title: esc(weekLabel(currentWeek)),
-          render: function () {
-            return '<button class="btn block" data-act="week-copy-prev">Copier la semaine précédente ici</button>' +
-              '<button class="btn block" data-act="week-copy-next" style="margin-top:8px">Copier cette semaine vers la suivante</button>' +
-              '<button class="btn block danger" data-act="clear-week" style="margin-top:8px">Vider cette semaine</button>';
-          }
-        });
-        break;
-
-      case 'week-copy-prev': {
-        const src = Store.state.weeks[Store.shiftWeek(currentWeek, -1)];
-        if (!src) { alert('La semaine précédente est vide.'); break; }
-        if (Store.hasWeekContent(currentWeek) && !confirmAsk('Remplacer le contenu de cette semaine ?')) break;
-        Store.state.weeks[currentWeek] = JSON.parse(JSON.stringify(src));
-        Store.touchWeek(currentWeek);
-        Store.save(); closeSheet(); render();
-        break;
-      }
-
-      case 'week-copy-next': {
-        const nk = Store.shiftWeek(currentWeek, 1);
-        if (Store.hasWeekContent(nk) && !confirmAsk('La semaine suivante contient déjà des repas. La remplacer ?')) break;
-        Store.state.weeks[nk] = JSON.parse(JSON.stringify(Store.week(currentWeek)));
-        Store.touchWeek(nk);
-        Store.save(); closeSheet();
-        currentWeek = nk; go('#/semaine'); render();
-        break;
-      }
-
       case 'clear-week':
-        if (!confirmAsk('Vider tous les repas de ' + weekLabel(currentWeek) + ' ?')) break;
-        Store.state.weeks[currentWeek] = Store.emptyWeek();
+        if (!confirmAsk('Vider le planning et les courses de ' + weekLabel(currentWeek) + ' ?')) break;
+        Store.clearMenu(currentWeek);
         Store.state.shopping[currentWeek] = { checked: {}, extras: [] };
-        Store.touchWeek(currentWeek); Store.touchShopping(currentWeek);
-        Store.save(); closeSheet(); render();
+        Store.touchShopping(currentWeek);
+        Store.save(); render();
         break;
 
-      case 'meal-add': openRecipePicker(dayKey, mealKey); break;
-      case 'meal-entry': openMealEntry(dayKey, mealKey, i); break;
+      case 'menu-add': openRecipePicker(); break;
 
-      case 'pick-recipe': {
-        const w = Store.week(currentWeek);
-        w[dayKey][mealKey].push({ rid: id, port: 1 });
-        Store.touchSlot(currentWeek, dayKey, mealKey);
-        Store.save(); closeSheet(); render();
-        break;
-      }
-
-      case 'picker-mode':
-        pickerMode = id;
-        pickerQuery = '';
-        sheetCtl.refresh();
+      case 'pick-recipe':
+        Store.addToMenu(currentWeek, id);
+        closeSheet(); render();
         break;
 
-      case 'pick-food': {
-        const ing = Store.ingredient(id);
-        if (!ing) break;
-        const m = (ing.measures || [])[0];
-        const slot = Store.week(currentWeek)[dayKey][mealKey];
-        slot.push({ ing: id, qty: m ? 1 : 100, measure: m ? m.label : '' });
-        Store.touchSlot(currentWeek, dayKey, mealKey);
-        Store.save();
-        openFoodEntry(dayKey, mealKey, slot.length - 1);
+      case 'menu-remove':
+        Store.removeFromMenu(currentWeek, id);
+        render();
         break;
-      }
-
-      case 'goals-edit': openGoals(); break;
-
-      case 'goals-save':
-        GOALS.forEach(([k]) => {
-          Store.state.settings.goals[k] = Math.max(0, Math.round(Number(document.getElementById('goal-' + k).value) || 0));
-        });
-        Store.touchSettings();
-        Store.save(); closeSheet(); render();
-        break;
-
-      case 'port-plus':
-      case 'port-minus': {
-        const w = Store.week(currentWeek);
-        const entry = w[dayKey][mealKey][i];
-        if (!entry) break;
-        let p = (Number(entry.port) || 1) + (act === 'port-plus' ? 0.5 : -0.5);
-        entry.port = Math.max(0.5, Math.round(p * 2) / 2);
-        Store.touchSlot(currentWeek, dayKey, mealKey);
-        Store.save();
-        if (sheetCtl) sheetCtl.refresh();
-        break;
-      }
-
-      case 'meal-remove': {
-        const w = Store.week(currentWeek);
-        w[dayKey][mealKey].splice(i, 1);
-        Store.touchSlot(currentWeek, dayKey, mealKey);
-        Store.save(); closeSheet(); render();
-        break;
-      }
 
       /* ---- recettes ---- */
       case 'recipe-new':
@@ -1210,34 +815,10 @@
         break;
       }
 
-      case 'recipe-plan': {
-        const rec = Store.recipe(id);
-        if (!rec) break;
-        openSheet({
-          title: 'Ajouter « ' + rec.name + ' »',
-          render: function () {
-            let h = '<div class="hint">Choisis un créneau de ' + esc(weekLabel(currentWeek)) + '</div><div class="card list">';
-            DAYS.forEach(([dk, dl]) => {
-              MEALS.forEach(([mk, ml]) => {
-                h += '<button class="row" data-act="plan-slot" data-id="' + rec.id + '" data-day="' + dk + '" data-meal="' + mk + '">' +
-                  '<span class="grow"><span class="title">' + dl + '</span><span class="sub">' + ml + '</span></span>' +
-                  '<span class="chev">＋</span></button>';
-              });
-            });
-            return h + '</div>';
-          }
-        });
+      case 'recipe-plan':
+        Store.addToMenu(currentWeek, id);
+        toast('Ajoutée : ' + weekLabel(currentWeek).toLowerCase());
         break;
-      }
-
-      case 'plan-slot': {
-        const w = Store.week(currentWeek);
-        w[dayKey][mealKey].push({ rid: id, port: 1 });
-        Store.touchSlot(currentWeek, dayKey, mealKey);
-        Store.save(); closeSheet();
-        go('#/semaine');
-        break;
-      }
 
       /* ---- éditeur de recette ---- */
       case 'edit-cancel': {
@@ -1355,7 +936,6 @@
         const d = sheetCtl.draft;
         const used = Store.recipes().some(r => (r.items || []).some(it => it.ing === d.id));
         if (used) { alert('Cet ingrédient est utilisé dans une recette : retire-le d\'abord.'); break; }
-        if (Store.ingredientPlanned(d.id)) { alert('Cet aliment figure dans ton planning : retire-le d\'abord.'); break; }
         if (!confirmAsk('Supprimer « ' + d.name + ' » ?')) break;
         Store.deleteIngredient(d.id);
         Store.persist(); Sync.schedule(); closeSheet(); render();
@@ -1378,19 +958,6 @@
         Store.touchShopping(currentWeek);
         Store.save();
         document.getElementById('shop-count').textContent = shopCount(currentWeek);
-        break;
-      }
-
-      case 'extra-add': openExtraForm(); break;
-
-      case 'extraf-save': {
-        const d = sheetCtl.draft;
-        const label = d.label.trim();
-        if (!label) { alert('Donne un nom à l\'article.'); break; }
-        Store.shoppingState(currentWeek).extras.push({ id: Store.uid('ex'), label: label, cat: d.cat, checked: false });
-        Store.touchShopping(currentWeek);
-        Store.save();
-        closeSheet(); render();
         break;
       }
 
@@ -1490,7 +1057,7 @@
         if (Sync.enabled) Sync.disconnect();
         Store.reset();
         currentWeek = Store.weekKey(new Date());
-        go('#/semaine'); render();
+        go('#/planning'); render();
         break;
     }
   });
@@ -1501,7 +1068,7 @@
       currentWeek = Store.weekKey(new Date());
       closeSheet();
       alert('Sauvegarde restaurée.');
-      go('#/semaine');
+      go('#/planning');
       render();
     } catch (err) {
       alert('Impossible de lire cette sauvegarde : ' + err.message);
@@ -1549,22 +1116,10 @@
 
       case 'draft-name': Editor.draft.name = v; break;
       case 'draft-portions': Editor.draft.portions = v; refreshDraftMacros(); break;
-      case 'food-qty': updateFoodEntry(t, { qty: Math.max(0, Number(v) || 0) }); break;
       case 'item-qty': Editor.draft.items[i].qty = v; refreshDraftMacros(); break;
       case 'step-text': Editor.draft.steps[i] = v; break;
 
       case 'ingf-name': sheetCtl.draft.name = v; break;
-      case 'extraf-label': {
-        // Le rayon suit ce qui est tapé, tant qu'il n'a pas été choisi à la main
-        const d = sheetCtl.draft;
-        d.label = v;
-        if (!d.catSet) {
-          d.cat = Store.guessCategory(v);
-          const sel = sheetCtl.body.querySelector('[data-act="extraf-cat"]');
-          if (sel) sel.value = d.cat;
-        }
-        break;
-      }
       case 'ingf-kcal': sheetCtl.draft.kcal = v; break;
       case 'ingf-prot': sheetCtl.draft.prot = v; break;
       case 'ingf-gluc': sheetCtl.draft.gluc = v; break;
@@ -1579,10 +1134,8 @@
     if (!t) return;
     const i = t.dataset.i != null ? Number(t.dataset.i) : null;
     switch (t.dataset.act) {
-      case 'food-measure': updateFoodEntry(t, { measure: t.value }); break;
       case 'item-measure': Editor.draft.items[i].measure = t.value; refreshDraftMacros(); break;
       case 'ingf-cat': sheetCtl.draft.cat = t.value; break;
-      case 'extraf-cat': sheetCtl.draft.cat = t.value; sheetCtl.draft.catSet = true; break;
       case 'ingf-unit': sheetCtl.draft.unit = t.value; sheetCtl.refresh(); break;
     }
   });
@@ -1644,19 +1197,14 @@
   window.addEventListener('hashchange', function () { closeSheet(); render(); applyUpdate(); });
 
   Store.load();
-  // l'app s'ouvre toujours sur la journée en cours
-  if (!location.hash || location.hash === '#/' || location.hash === '#/semaine') {
-    location.hash = '#/jour';
-  }
-  currentDate = new Date();
-  currentWeek = Store.weekKey(currentDate);
   render();
 
   /* La synchro peut ramener des données pendant qu'une page est affichée :
      on rafraîchit, sauf si une saisie est en cours pour ne pas la perdre. */
   Sync.onPulled = function () {
     const editing = route().name === 'recette-edit' || sheetCtl;
-    if (!editing) render();
+    if (document.getElementById('shop-input')) refreshShopList();
+    else if (!editing) render();
     toast('Données mises à jour depuis l\'autre appareil');
   };
 
