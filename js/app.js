@@ -67,12 +67,10 @@
   function go(hash) { location.hash = hash; }
 
   function route() {
-    const raw = (location.hash || '#/planning').replace(/^#/, '');
+    const raw = (location.hash || '#/menus').replace(/^#/, '');
     const parts = raw.split('/').filter(Boolean);
-    return { name: parts[0] || 'planning', arg: parts[1] || null, sub: parts[2] || null };
+    return { name: parts[0] || 'menus', arg: parts[1] || null, sub: parts[2] || null };
   }
-
-  let currentWeek = Store.weekKey(new Date());   // semaine affichée (planning et courses)
 
   function render() {
     const r = route();
@@ -87,7 +85,7 @@
       case 'courses':       html = pageCourses(); break;
       case 'reglages':      html = pageReglages(); break;
       case 'ingredients':   html = pageIngredients(); break;
-      default:              html = pagePlanning();
+      default:              html = pageMenus();
     }
 
     view.innerHTML = html;
@@ -101,7 +99,7 @@
       recettes: 'recettes', recette: 'recettes', 'recette-edit': 'recettes',
       courses: 'courses', reglages: 'reglages', ingredients: 'reglages'
     };
-    const active = map[name] || 'planning';
+    const active = map[name] || 'menus';
     document.querySelectorAll('.tab').forEach(t => {
       t.classList.toggle('active', t.dataset.tab === active);
     });
@@ -114,31 +112,11 @@
     tbRight.innerHTML = right || '';
   }
 
-  /* ============================ page : planning ============================ */
+  /* ============================ page : menus ============================ */
 
-  function weekLabel(key) {
-    const mon = Store.mondayFromKey(key);
-    const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
-    const sameMonth = mon.getMonth() === sun.getMonth();
-    const a = sameMonth ? String(mon.getDate()) : fmtDate(mon);
-    return 'Semaine du ' + a + ' au ' + fmtDate(sun) + ' ' + sun.getFullYear();
-  }
-
-  function weekNav(small) {
-    return '<div class="weeknav">' +
-      '<button class="nav-btn" data-act="week-prev" aria-label="Semaine précédente">‹</button>' +
-      '<div class="label">' + esc(weekLabel(currentWeek)) + small + '</div>' +
-      '<button class="nav-btn" data-act="week-next" aria-label="Semaine suivante">›</button>' +
-      '</div>';
-  }
-
-  function pagePlanning() {
-    const thisWeek = Store.weekKey(new Date());
-    const when = currentWeek === thisWeek ? 'Cette semaine'
-      : currentWeek === Store.shiftWeek(thisWeek, 1) ? 'Semaine prochaine' : '';
-
-    let html = weekNav(when ? '<small>' + when + '</small>' : '') + '<div class="tiles">';
-    Store.menu(currentWeek).forEach(t => {
+  function pageMenus() {
+    let html = '<div class="tiles">';
+    Store.dishes().forEach(t => {
       const name = esc(Store.recipe(t.rid).name);
       html += '<div class="tile">' +
         '<button class="tile-open" data-act="recipe-open" data-id="' + t.rid + '"><span>' + name + '</span></button>' +
@@ -147,7 +125,7 @@
     });
     html += '<button class="tile tile-add" data-act="menu-add" aria-label="Ajouter une recette">＋</button></div>';
 
-    setTop('Planning', '', '');
+    setTop('Menus', '', '');
     return html;
   }
 
@@ -225,7 +203,7 @@
     }
 
     html += '<div class="btn-row" style="margin-top:16px">' +
-      '<button class="btn primary" data-act="recipe-plan" data-id="' + rec.id + '">Ajouter à ma semaine</button>' +
+      '<button class="btn primary" data-act="recipe-plan" data-id="' + rec.id + '">Ajouter aux menus</button>' +
       '</div>' +
       '<button class="btn block" data-act="recipe-duplicate" data-id="' + rec.id + '">Dupliquer</button>' +
       '<button class="btn block danger" data-act="recipe-delete" data-id="' + rec.id + '" style="margin-top:8px">Supprimer la recette</button>';
@@ -313,20 +291,19 @@
   /* ============================ page : courses ============================ */
 
   function pageCourses() {
-    setTop('Courses', '', '');
-    return weekNav('<small id="shop-count">' + shopCount(currentWeek) + '</small>') +
-      '<form class="card shop-add" id="shop-form">' +
+    setTop('Liste de courses', '', '');
+    return '<form class="card shop-add" id="shop-form">' +
         '<input type="text" id="shop-input" placeholder="Ajouter un article" aria-label="Ajouter un article" ' +
           'autocomplete="off" enterkeyhint="done">' +
         '<button type="submit" class="btn primary">Ajouter</button>' +
       '</form>' +
+      '<div class="hint center" id="shop-count">' + shopCount() + '</div>' +
       '<div id="shop-list">' + shopListHtml() + '</div>';
   }
 
   function shopListHtml() {
-    const wk = currentWeek;
-    const list = Store.shoppingList(wk);
-    if (!list.length) return '<div class="card"><div class="empty"><h3>Rien à acheter</h3></div></div>';
+    const list = Store.groceries();
+    if (!list.length) return '';
 
     let html = '<div class="card">';
     list.forEach(e => {
@@ -334,7 +311,7 @@
         'data-act="extra-toggle" data-id="' + e.id + '">' +
         '<span class="box">✓</span><span class="s-name">' + esc(e.label) + '</span></div>';
       // article coché juste avant de quitter la page ou l'app
-      if (e.checked) scheduleExtraRemoval(wk, e.id);
+      if (e.checked) scheduleExtraRemoval(e.id);
     });
     return html + '</div><button class="btn block" data-act="shop-copy" style="margin-top:16px">Copier la liste</button>';
   }
@@ -342,7 +319,7 @@
   // Redessine la liste seule : le champ de saisie garde son texte et le clavier
   function refreshShopList() {
     document.getElementById('shop-list').innerHTML = shopListHtml();
-    document.getElementById('shop-count').textContent = shopCount(currentWeek);
+    document.getElementById('shop-count').textContent = shopCount();
   }
 
   document.addEventListener('submit', function (e) {
@@ -353,29 +330,24 @@
     input.value = '';
     input.focus();
     if (!label) return;
-    Store.shoppingState(currentWeek).extras.push({ id: Store.uid('ex'), label: label, checked: false });
-    Store.touchShopping(currentWeek);
-    Store.save();
+    Store.addGrocery(label);
     refreshShopList();
   });
 
-  function shopCount(wk) {
-    const left = Store.shoppingState(wk).extras.filter(e => !e.checked).length;
-    return left ? left + ' article' + (left > 1 ? 's' : '') + ' à acheter' : 'Liste vide';
+  function shopCount() {
+    const left = Store.groceries().filter(e => !e.checked).length;
+    return left ? left + ' article' + (left > 1 ? 's' : '') + ' à acheter' : 'Rien à acheter';
   }
 
   /* Un article coché disparaît après quelques secondes ; le décocher avant annule. */
   const SHOP_REMOVE_DELAY = 4000;
   const shopTimers = {};
 
-  function scheduleExtraRemoval(wk, id) {
+  function scheduleExtraRemoval(id) {
     if (shopTimers[id]) return;
     shopTimers[id] = setTimeout(function () {
       delete shopTimers[id];
-      const ex = Store.shoppingState(wk).extras.find(x => x.id === id);
-      if (!ex || !ex.checked) return;
-      Store.removeExtra(wk, id);
-      if (route().name !== 'courses' || currentWeek !== wk) return;
+      if (!Store.removeCheckedGrocery(id) || route().name !== 'courses') return;
       // on retire la ligne sans redessiner la page, pour ne pas perdre le défilement
       const row = view.querySelector('.shop-row[data-id="' + id + '"]');
       if (!row) return;
@@ -385,12 +357,12 @@
   }
 
   function shoppingAsText() {
-    let out = 'Courses — ' + weekLabel(currentWeek) + '\n';
-    Store.shoppingList(currentWeek).forEach(e => { out += (e.checked ? '[x] ' : '[ ] ') + e.label + '\n'; });
+    let out = 'Courses\n';
+    Store.groceries().forEach(e => { out += (e.checked ? '[x] ' : '[ ] ') + e.label + '\n'; });
     return out;
   }
 
-  /* ============================ page : réglages ============================ */
+  /* ============================ page : paramètres ============================ */
 
   function relTime(ts) {
     if (!ts) return 'jamais';
@@ -431,7 +403,6 @@
 
   function pageReglages() {
     const s = Store.state;
-    const weeks = Object.keys(s.menus).filter(k => Store.menu(k).length).length;
 
     let html = syncSection();
 
@@ -442,8 +413,6 @@
         '<span class="chev">›</span></button>' +
       '<div class="row static"><span class="grow"><span class="title">Recettes</span>' +
         '<span class="sub">' + s.recipes.length + ' enregistrée' + (s.recipes.length > 1 ? 's' : '') + '</span></span></div>' +
-      '<div class="row static"><span class="grow"><span class="title">Semaines planifiées</span>' +
-        '<span class="sub">' + weeks + ' avec au moins une recette</span></span></div>' +
       '</div>';
 
     html += '<div class="section-title">Sauvegarde</div><div class="card list">' +
@@ -461,15 +430,15 @@
       'Exporte une sauvegarde de temps en temps : effacer les données de Safari les supprimerait.</div>';
 
     html += '<div class="section-title">Zone sensible</div><div class="card list">' +
-      '<button class="row" data-act="clear-week"><span class="grow"><span class="title" style="color:var(--danger)">Vider la semaine affichée</span>' +
-        '<span class="sub">' + esc(weekLabel(currentWeek)) + '</span></span></button>' +
+      '<button class="row" data-act="clear-menus"><span class="grow"><span class="title" style="color:var(--danger)">Vider les menus</span>' +
+        '<span class="sub">Les recettes sont conservées</span></span></button>' +
       '<button class="row" data-act="factory-reset"><span class="grow"><span class="title" style="color:var(--danger)">Tout réinitialiser</span>' +
-        '<span class="sub">Recettes, planning et ingrédients personnalisés</span></span></button>' +
+        '<span class="sub">Recettes, menus, courses et ingrédients personnalisés</span></span></button>' +
       '</div>';
 
-    html += '<div class="hint center" style="margin-top:22px">Nutri · données locales · v1.3</div>';
+    html += '<div class="hint center" style="margin-top:22px">Nutri · données locales · v1.4</div>';
 
-    setTop('Réglages', '', '');
+    setTop('Paramètres', '', '');
     return html;
   }
 
@@ -499,7 +468,7 @@
     html += '</div>';
 
     setTop('Ingrédients',
-      '<button class="tb-btn" data-act="back">‹ Réglages</button>',
+      '<button class="tb-btn" data-act="back">‹ Paramètres</button>',
       '<button class="tb-btn strong" data-act="ing-new">＋</button>');
     return html;
   }
@@ -671,7 +640,7 @@
       title: 'Synchroniser deux téléphones',
       render: function () {
         return '<div class="hint" style="padding-bottom:14px">' +
-            'Tes recettes et ton planning seront rangés dans un <b>gist secret</b> de ton compte GitHub, ' +
+            'Tes recettes, menus et courses seront rangés dans un <b>gist secret</b> de ton compte GitHub, ' +
             'et les deux téléphones s\'y retrouveront automatiquement. Un gist secret ' +
             'n\'apparaît nulle part publiquement, mais toute personne qui a son lien peut le lire : ne le partage pas.' +
           '</div>' +
@@ -738,27 +707,22 @@
       case 'goto-ingredients': ingQuery = ''; go('#/ingredients'); break;
       case 'sheet-close': dismissSheet(); break;
 
-      /* ---- semaine ---- */
-      case 'week-prev': currentWeek = Store.shiftWeek(currentWeek, -1); render(); break;
-      case 'week-next': currentWeek = Store.shiftWeek(currentWeek, 1); render(); break;
-
-      case 'clear-week':
-        if (!confirmAsk('Vider le planning et les courses de ' + weekLabel(currentWeek) + ' ?')) break;
-        Store.clearMenu(currentWeek);
-        Store.state.shopping[currentWeek] = { checked: {}, extras: [] };
-        Store.touchShopping(currentWeek);
-        Store.save(); render();
+      /* ---- menus ---- */
+      case 'clear-menus':
+        if (!confirmAsk('Retirer toutes les recettes des menus ?')) break;
+        Store.clearDishes();
+        toast('Menus vidés');
         break;
 
       case 'menu-add': openRecipePicker(); break;
 
       case 'pick-recipe':
-        Store.addToMenu(currentWeek, id);
+        Store.addDish(id);
         closeSheet(); render();
         break;
 
       case 'menu-remove':
-        Store.removeFromMenu(currentWeek, id);
+        Store.removeDish(id);
         render();
         break;
 
@@ -797,7 +761,7 @@
       case 'recipe-delete': {
         const rec = Store.recipe(id);
         if (!rec) break;
-        if (!confirmAsk('Supprimer « ' + rec.name + ' » ? Elle sera aussi retirée des plannings.')) break;
+        if (!confirmAsk('Supprimer « ' + rec.name + ' » ? Elle sera aussi retirée des menus.')) break;
         Store.deleteRecipe(id);
         Object.keys(Store.state.weeks).forEach(wkKey => {
           const w = Store.state.weeks[wkKey];
@@ -816,8 +780,8 @@
       }
 
       case 'recipe-plan':
-        Store.addToMenu(currentWeek, id);
-        toast('Ajoutée : ' + weekLabel(currentWeek).toLowerCase());
+        Store.addDish(id);
+        toast('Ajoutée aux menus');
         break;
 
       /* ---- éditeur de recette ---- */
@@ -947,17 +911,14 @@
 
       /* ---- courses ---- */
       case 'extra-toggle': {
-        const ex = Store.shoppingState(currentWeek).extras.find(x => x.id === id);
-        if (!ex) break;
-        ex.checked = !ex.checked;
-        t.classList.toggle('done', ex.checked);
-        t.setAttribute('aria-checked', String(ex.checked));
+        const item = Store.toggleGrocery(id);
+        if (!item) break;
+        t.classList.toggle('done', item.checked);
+        t.setAttribute('aria-checked', String(item.checked));
         clearTimeout(shopTimers[id]);
         delete shopTimers[id];
-        if (ex.checked) scheduleExtraRemoval(currentWeek, id);
-        Store.touchShopping(currentWeek);
-        Store.save();
-        document.getElementById('shop-count').textContent = shopCount(currentWeek);
+        if (item.checked) scheduleExtraRemoval(id);
+        document.getElementById('shop-count').textContent = shopCount();
         break;
       }
 
@@ -965,7 +926,7 @@
         copyText(shoppingAsText(), 'Liste copiée dans le presse-papier.');
         break;
 
-      /* ---- réglages ---- */
+      /* ---- paramètres ---- */
       case 'export-file': {
         const blob = new Blob([Store.exportJSON()], { type: 'application/json' });
         const a = document.createElement('a');
@@ -1052,12 +1013,11 @@
         break;
 
       case 'factory-reset':
-        if (!confirmAsk('Tout effacer et repartir de zéro ? Recettes et plannings seront perdus.')) break;
+        if (!confirmAsk('Tout effacer et repartir de zéro ? Recettes et menus seront perdus.')) break;
         if (!confirmAsk('Confirmation : cette action est définitive.')) break;
         if (Sync.enabled) Sync.disconnect();
         Store.reset();
-        currentWeek = Store.weekKey(new Date());
-        go('#/planning'); render();
+        go('#/menus'); render();
         break;
     }
   });
@@ -1065,10 +1025,9 @@
   function doImport(text) {
     try {
       Store.importJSON(text);
-      currentWeek = Store.weekKey(new Date());
       closeSheet();
       alert('Sauvegarde restaurée.');
-      go('#/planning');
+      go('#/menus');
       render();
     } catch (err) {
       alert('Impossible de lire cette sauvegarde : ' + err.message);

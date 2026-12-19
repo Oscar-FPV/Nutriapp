@@ -6,17 +6,17 @@ dans le navigateur du téléphone.
 
 ## Fonctions
 
-- **Planning** (écran d'accueil) — les recettes de la semaine en tuiles, sans jour ni
-  ordre. La tuile ＋ ouvre la liste des recettes, un appui sur une tuile affiche la
-  recette, la croix la retire. Les flèches ‹ › changent de semaine.
+- **Menus** (écran d'accueil) — les recettes prévues, en tuiles, gardées tant qu'on ne
+  les retire pas. La tuile ＋ ouvre la liste des recettes, un appui sur une tuile
+  affiche la recette, la croix la retire.
 - **Recettes** — ingrédients avec quantités (g/ml ou unités pratiques : pièce,
   c. à s., tranche…), préparation en étapes numérotées, macros calculées
   automatiquement par portion et au total. Par défaut une recette vaut 2 portions.
   Une bibliothèque de 34 recettes est fournie : elle complète aussi les recettes du
   même nom restées vides, sans créer de doublon ni toucher à celles déjà remplies.
-- **Courses** — une liste simple par semaine, remplie à la main depuis le champ du
+- **Liste de courses** — une seule liste permanente, remplie à la main depuis le champ du
   haut. Cocher un article le supprime après 4 secondes ; le décocher avant annule.
-- **Réglages** — gestion des ingrédients (base pré-remplie d'environ 180 aliments),
+- **Paramètres** — gestion des ingrédients (base pré-remplie d'environ 180 aliments),
   synchronisation entre appareils, export / import d'une sauvegarde JSON, remise à zéro.
 
 ## Synchronisation entre deux téléphones
@@ -30,7 +30,7 @@ supplémentaire.
 1. Créer un jeton d'accès personnel sur
    [github.com/settings/tokens/new](https://github.com/settings/tokens/new?scopes=gist&description=Nutri%20sync)
    avec la **seule** permission `gist`.
-2. Dans l'app : **Réglages → Synchroniser avec un autre téléphone**, coller le jeton.
+2. Dans l'app : **Paramètres → Synchroniser avec un autre téléphone**, coller le jeton.
 
 Le premier appareil crée le gist, le second le retrouve automatiquement et
 fusionne les deux jeux de données.
@@ -45,8 +45,8 @@ et le plus récent gagne :
 | Élément | Granularité |
 |---|---|
 | Recette, ingrédient | par élément (une suppression reste une suppression) |
-| Planning | par tuile : deux téléphones peuvent compléter la même semaine |
-| Liste de courses | par semaine |
+| Menus | par tuile |
+| Liste de courses | par article |
 
 **Sécurité** — un gist secret n'est pas listé publiquement, mais toute personne qui
 a son lien peut le lire : ne pas le partager. Le jeton est rangé à part (clé `nutri.sync.v1`) : il n'apparaît ni
@@ -83,7 +83,7 @@ Les données vivent dans le `localStorage` de Safari, sous la clé `nutri.data.v
 Elles survivent aux redémarrages et aux mises à jour de l'app, mais **pas** à un
 effacement des données de site dans les réglages de Safari.
 
-→ Depuis **Réglages → Exporter un fichier de sauvegarde**, enregistre
+→ Depuis **Paramètres → Exporter un fichier de sauvegarde**, enregistre
 régulièrement un `.json` dans l'app Fichiers ou iCloud Drive. La restauration se
 fait par fichier ou par copier-coller.
 

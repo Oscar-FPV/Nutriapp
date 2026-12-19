@@ -121,6 +121,8 @@ const Store = (function () {
       weeks: {},
       shopping: {},
       menus: {},
+      dishes: [],
+      groceries: [],
       settings: { defaultPortions: 2 },
       meta: { weeks: {}, slots: {}, shopping: {}, settings: 0, library: 0 }
     });
@@ -164,6 +166,8 @@ const Store = (function () {
     data.schema = SCHEMA;
 
     if (!data.menus) data.menus = menusFromWeeks(data.weeks);
+    if (!data.dishes) data.dishes = dishesFromMenus(data.menus);
+    if (!data.groceries) data.groceries = groceriesFromWeeks(data.shopping);
 
     purgeTombstones(data);
     return applyLibrary(data);
@@ -182,6 +186,34 @@ const Store = (function () {
       if (rids.length) menus[wk] = rids.map((rid, i) => ({ id: 'm_' + rid, rid: rid, at: i, up: 0 }));
     });
     return menus;
+  }
+
+  /* Menus par semaine → une seule grille permanente, avec les recettes prévues
+     à partir de cette semaine. */
+  function dishesFromMenus(menus) {
+    const since = weekKey(new Date());
+    const out = [];
+    Object.keys(menus).filter(wk => wk >= since).sort().forEach(wk => {
+      menus[wk].filter(t => !t.del).sort((a, b) => a.at - b.at).forEach(t => {
+        if (!out.some(x => x.rid === t.rid)) out.push({ id: t.id, rid: t.rid, at: out.length, up: 0 });
+      });
+    });
+    return out;
+  }
+
+  /* Anciennes listes par semaine → une seule liste. On reprend ce qui restait à
+     acheter depuis la semaine dernière, sans ressortir de vieux oublis. */
+  function groceriesFromWeeks(shopping) {
+    const since = shiftWeek(weekKey(new Date()), -1);
+    const out = [];
+    Object.keys(shopping).filter(wk => wk >= since).sort().forEach(wk => {
+      (shopping[wk].extras || []).forEach(e => {
+        if (!e.checked && !out.some(x => x.id === e.id)) {
+          out.push({ id: e.id, label: e.label, checked: false, at: out.length, up: 0 });
+        }
+      });
+    });
+    return out;
   }
 
   /* ---------------- bibliothèque de recettes ---------------- */
@@ -263,7 +295,7 @@ const Store = (function () {
       const day = data.weeks[wk][dk];
       ((day && day[mk]) || []).forEach(e => { if (e.rid === fromId) e.rid = toId; });
     })));
-    Object.keys(data.menus).forEach(wk => data.menus[wk].forEach(t => { if (t.rid === fromId) t.rid = toId; }));
+    data.dishes.forEach(t => { if (t.rid === fromId) t.rid = toId; });
   }
 
   function libraryItems(data, lib) {
@@ -338,6 +370,8 @@ const Store = (function () {
     const alive = x => !(x.del && (x.up || 0) < limit);
     data.ingredients = data.ingredients.filter(alive);
     data.recipes = data.recipes.filter(alive);
+    data.groceries = data.groceries.filter(alive);
+    data.dishes = data.dishes.filter(alive);
     Object.keys(data.menus).forEach(wk => { data.menus[wk] = data.menus[wk].filter(alive); });
   }
 
@@ -401,35 +435,26 @@ const Store = (function () {
     return w;
   }
 
-  /* ---------------- menu de la semaine ---------------- */
+  /* ---------------- menus ---------------- */
 
-  /* Tuiles { id, rid, at, up } dans l'ordre d'ajout. Une tuile dont la recette
-     a été supprimée n'est pas affichée. */
-  function menu(key) {
-    return live(state.menus[key] || []).filter(t => recipe(t.rid))
+  /* Tuiles { id, rid, at, up } dans l'ordre d'ajout, gardées jusqu'à leur retrait.
+     Une tuile dont la recette a été supprimée n'est pas affichée. */
+  function dishes() {
+    return live(state.dishes).filter(t => recipe(t.rid))
       .sort((a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1));
   }
 
-  function addToMenu(key, rid) {
-    if (!state.menus[key]) state.menus[key] = [];
-    state.menus[key].push({ id: uid('m'), rid: rid, at: now(), up: now() });
+  function addDish(rid) {
+    state.dishes.push({ id: uid('m'), rid: rid, at: now(), up: now() });
     save();
   }
 
-  function removeFromMenu(key, id) {
-    state.menus[key] = (state.menus[key] || []).map(t => (t.id === id ? { id: id, del: true, up: now() } : t));
+  function removeDish(id) {
+    state.dishes = state.dishes.map(t => (t.id === id ? { id: id, del: true, up: now() } : t));
     save();
   }
 
-  function clearMenu(key) { menu(key).forEach(t => removeFromMenu(key, t.id)); }
-
-  function shoppingState(key) {
-    if (!state.shopping[key]) state.shopping[key] = { checked: {}, extras: [] };
-    const s = state.shopping[key];
-    s.checked = s.checked || {};
-    s.extras = s.extras || [];
-    return s;
-  }
+  function clearDishes() { dishes().forEach(t => removeDish(t.id)); }
 
   /* Horodatage : à appeler juste avant Store.save() sur la zone modifiée.
      Les créneaux sont datés un par un (`meta.slots`) pour que deux téléphones
@@ -452,7 +477,6 @@ const Store = (function () {
     state.meta.weeks[key] = t;
   }
 
-  function touchShopping(key) { state.meta.shopping[key] = now(); }
   function touchSettings() { state.meta.settings = now(); }
   function touch(entity) { entity.up = now(); return entity; }
 
@@ -496,14 +520,34 @@ const Store = (function () {
 
   /* ---------------- liste de courses ---------------- */
 
-  // Articles à acheter, dans l'ordre d'ajout
-  function shoppingList(weekK) { return shoppingState(weekK).extras; }
+  /* Articles { id, label, checked, at, up } dans l'ordre d'ajout. Chacun est daté :
+     deux téléphones peuvent compléter la liste en même temps. */
+  function groceries() {
+    return live(state.groceries).sort((a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1));
+  }
 
-  function removeExtra(weekK, id) {
-    const sh = shoppingState(weekK);
-    sh.extras = sh.extras.filter(e => e.id !== id);
-    touchShopping(weekK);
+  function addGrocery(label) {
+    state.groceries.push({ id: uid('ex'), label: label, checked: false, at: now(), up: now() });
     save();
+  }
+
+  // Coche ou décoche, et renvoie l'article (null s'il n'existe plus)
+  function toggleGrocery(id) {
+    const g = state.groceries.find(x => x.id === id && !x.del);
+    if (!g) return null;
+    g.checked = !g.checked;
+    touch(g);
+    save();
+    return g;
+  }
+
+  // Supprime l'article, seulement s'il est toujours coché
+  function removeCheckedGrocery(id) {
+    const i = state.groceries.findIndex(x => x.id === id && x.checked);
+    if (i < 0) return false;
+    state.groceries[i] = { id: id, del: true, up: now() };
+    save();
+    return true;
   }
 
   function fold(str) {
@@ -603,6 +647,8 @@ const Store = (function () {
       recipes: mergeById(local.recipes, remote.recipes),
       weeks: weeks,
       menus: menus,
+      dishes: mergeById(local.dishes, remote.dishes),
+      groceries: mergeById(local.groceries, remote.groceries),
       shopping: shop.data,
       settings: settingsRemoteWins ? remote.settings : local.settings,
       meta: {
@@ -666,14 +712,14 @@ const Store = (function () {
     ingredient: ingredient, ingredients: ingredients,
     recipe: recipe, recipes: recipes, isBlankRecipe: isBlankRecipe,
     deleteRecipe: deleteRecipe, deleteIngredient: deleteIngredient,
-    week: week, menu: menu, addToMenu: addToMenu, removeFromMenu: removeFromMenu, clearMenu: clearMenu,
-    shoppingState: shoppingState,
+    week: week, dishes: dishes, addDish: addDish, removeDish: removeDish, clearDishes: clearDishes,
+   
     touch: touch, touchWeek: touchWeek, touchSlot: touchSlot,
-    touchShopping: touchShopping, touchSettings: touchSettings,
+    touchSettings: touchSettings,
     lineBase: lineBase, lineMacros: lineMacros,
     recipeMacros: recipeMacros,
     addMacros: addMacros, zeroMacros: zeroMacros, scaleMacros: scaleMacros,
-    shoppingList: shoppingList, removeExtra: removeExtra, catLabel: catLabel,
+    groceries: groceries, addGrocery: addGrocery, toggleGrocery: toggleGrocery, removeCheckedGrocery: removeCheckedGrocery, catLabel: catLabel,
     mergeWith: mergeWith, applyState: applyState, fingerprint: fingerprint,
     exportJSON: exportJSON, importJSON: importJSON, reset: reset
   });
