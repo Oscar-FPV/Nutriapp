@@ -14,7 +14,7 @@ const Store = (function () {
     ['ven', 'Vendredi'], ['sam', 'Samedi'], ['dim', 'Dimanche']
   ];
   const MEALS = [
-    ['pdj', 'Petit-déjeuner'], ['midi', 'Déjeuner'], ['soir', 'Dîner']
+    ['pdj', 'Petit-déjeuner'], ['midi', 'Déjeuner'], ['coll', 'Collation'], ['soir', 'Dîner']
   ];
 
   let state = null;
@@ -98,8 +98,10 @@ const Store = (function () {
     return w;
   }
 
-  function seedIngredients() {
-    return SEED_INGREDIENTS.map(row => ({
+  function seedIngredients() { return SEED_INGREDIENTS.map(seedIngredient); }
+
+  function seedIngredient(row) {
+    return {
       id: seedId(row[0]),
       name: row[0],
       cat: row[1],
@@ -107,27 +109,30 @@ const Store = (function () {
       kcal: row[3], prot: row[4], gluc: row[5], lip: row[6],
       measures: (row[7] || []).map(m => ({ label: m[0], g: m[1] })),
       up: 0 // jamais modifié : n'écrase rien lors d'une fusion
-    }));
+    };
   }
 
+  function defaultGoals() { return { kcal: 0, prot: 0, gluc: 0, lip: 0 }; } // 0 = pas d'objectif
+
   function seedState() {
-    return {
+    return applyLibrary({
       schema: SCHEMA,
       createdAt: new Date().toISOString(),
       ingredients: seedIngredients(),
       recipes: [],
       weeks: {},
       shopping: {},
-      settings: { defaultPortions: 2 },
-      meta: { weeks: {}, slots: {}, shopping: {}, settings: 0 }
-    };
+      settings: { defaultPortions: 2, goals: defaultGoals() },
+      meta: { weeks: {}, slots: {}, shopping: {}, settings: 0, library: 0 }
+    });
   }
 
   /* ---------------- chargement / migration ---------------- */
 
   function load() {
+    let raw = null;
     try {
-      const raw = localStorage.getItem(KEY);
+      raw = localStorage.getItem(KEY);
       if (raw) {
         state = migrate(JSON.parse(raw));
         persist();
@@ -135,6 +140,8 @@ const Store = (function () {
       }
     } catch (e) {
       console.warn('Données illisibles, réinitialisation', e);
+      // on garde une copie de côté plutôt que de perdre recettes et plannings
+      try { localStorage.setItem(KEY + '.secours', raw); } catch (e2) { /* stockage plein */ }
     }
     state = seedState();
     persist();
@@ -148,6 +155,7 @@ const Store = (function () {
     data.weeks = data.weeks || {};
     data.shopping = data.shopping || {};
     data.settings = Object.assign({ defaultPortions: 2 }, data.settings || {});
+    data.settings.goals = Object.assign(defaultGoals(), data.settings.goals || {});
     data.meta = data.meta || {};
     data.meta.weeks = data.meta.weeks || {};
     data.meta.slots = data.meta.slots || {};
@@ -158,7 +166,113 @@ const Store = (function () {
     data.schema = SCHEMA;
 
     purgeTombstones(data);
+    return applyLibrary(data);
+  }
+
+  /* ---------------- bibliothèque de recettes ---------------- */
+
+  const SMALL_WORDS = ['de', 'du', 'des', 'd', 'la', 'le', 'les', 'l', 'a', 'au', 'aux', 'et', 'en'];
+
+  /* Clé de comparaison de deux noms de recettes : « Fêta saumon four » et
+     « Saumon feta au four » donnent la même. */
+  function recipeKey(name) {
+    return fold(name).replace(/\bpdt\b/g, 'pomme terre').split(' ')
+      .filter(w => w && SMALL_WORDS.indexOf(w) < 0)
+      .map(w => w.replace(/(s|x)$/, ''))
+      .sort().join(' ');
+  }
+
+  function isBlankRecipe(rec) {
+    return !(rec.items || []).length && !(rec.steps || []).some(s => String(s || '').trim());
+  }
+
+  /* Ajoute les recettes fournies et remplit celles du même nom restées vides.
+     Rejoué à chaque chargement et après chaque synchro, donc sans effet s'il n'y
+     a rien à faire, et au résultat identique sur tous les appareils : les
+     horodatages sont dérivés (+1) et non pris à l'horloge, pour qu'une vraie
+     modification de l'utilisateur l'emporte toujours. */
+  function applyLibrary(data) {
+    const adding = (data.meta.library || 0) < LIBRARY_VERSION;
+
+    LIBRARY_RECIPES.forEach(lib => {
+      const seedRid = 'rec_s_' + seedId(lib.name).slice(6);
+      const keys = [lib.name].concat(lib.alias || []).map(recipeKey);
+      const own = data.recipes
+        .filter(r => !r.del && r.id !== seedRid && keys.indexOf(recipeKey(r.name)) >= 0)
+        .sort((a, b) => (isBlankRecipe(a) - isBlankRecipe(b)) || (a.id < b.id ? -1 : 1));
+      const seeded = data.recipes.find(r => r.id === seedRid);
+
+      if (!own.length) {
+        if (adding && !seeded) {
+          data.recipes.push({
+            id: seedRid, name: lib.name, portions: lib.portions,
+            items: libraryItems(data, lib), steps: lib.steps.slice(), up: 0
+          });
+        }
+        return;
+      }
+
+      // Même recette créée deux fois : la copie vide s'efface devant l'autre.
+      const kept = [];
+      own.forEach(r => {
+        const twin = isBlankRecipe(r) && kept.find(k => recipeKey(k.name) === recipeKey(r.name));
+        if (twin) {
+          replaceRecipe(data, r.id, twin.id);
+          data.recipes[data.recipes.indexOf(r)] = { id: r.id, del: true, up: (r.up || 0) + 1 };
+        } else {
+          kept.push(r);
+        }
+      });
+
+      kept.filter(isBlankRecipe).forEach(r => {
+        r.portions = lib.portions;
+        r.items = libraryItems(data, lib);
+        r.steps = lib.steps.slice();
+        r.up = (r.up || 0) + 1;
+      });
+
+      // Un autre appareil a pu ajouter la recette fournie avant la synchro : celle
+      // de l'utilisateur prime, sauf s'il a aussi modifié la recette fournie.
+      if (!seeded || (!seeded.del && !(seeded.up > 0))) {
+        if (seeded) data.recipes.splice(data.recipes.indexOf(seeded), 1);
+        replaceRecipe(data, seedRid, kept[0].id);
+      }
+    });
+
+    data.meta.library = Math.max(data.meta.library || 0, LIBRARY_VERSION);
     return data;
+  }
+
+  function replaceRecipe(data, fromId, toId) {
+    Object.keys(data.weeks).forEach(wk => DAYS.forEach(([dk]) => MEALS.forEach(([mk]) => {
+      const day = data.weeks[wk][dk];
+      ((day && day[mk]) || []).forEach(e => { if (e.rid === fromId) e.rid = toId; });
+    })));
+  }
+
+  function libraryItems(data, lib) {
+    return lib.items.map(([name, qty, measure]) => {
+      const row = SEED_INGREDIENTS.find(r => r[0] === name);
+      const id = seedId(name);
+      let ing = data.ingredients.find(i => i.id === id);
+      if (!ing || ing.del) {
+        // un ingrédient du même nom créé à la main évite un doublon dans les courses
+        const mine = data.ingredients.find(i => !i.del && fold(i.name) === fold(name) && i.unit === row[2]);
+        if (mine) {
+          ing = mine;
+        } else {
+          const fresh = seedIngredient(row);
+          if (ing) { fresh.up = (ing.up || 0) + 1; data.ingredients[data.ingredients.indexOf(ing)] = fresh; }
+          else data.ingredients.push(fresh);
+          ing = fresh;
+        }
+      }
+      if (!measure || (ing.measures || []).some(m => m.label === measure)) {
+        return { ing: ing.id, qty: qty, measure: measure || '' };
+      }
+      // mesure absente de l'ingrédient de l'utilisateur : on passe en g/ml
+      return { ing: ing.id, qty: round(qty * row[7].find(m => m[0] === measure)[1], 1), measure: '' };
+    });
   }
 
   /* Schéma 1 → 2 : les ingrédients de la base pré-remplie avaient un id
@@ -347,12 +461,23 @@ const Store = (function () {
     return { total: total, per: scaleMacros(total, 1 / portions) };
   }
 
+  /* Une entrée du planning est soit une recette { rid, port },
+     soit un aliment seul { ing, qty, measure }. */
+  function entryMacros(e) {
+    if (e.ing) return lineMacros(e);
+    const rec = recipe(e.rid);
+    return rec ? scaleMacros(recipeMacros(rec).per, Number(e.port) || 1) : zeroMacros();
+  }
+
   function mealMacros(entries) {
-    return (entries || []).reduce((acc, e) => {
-      const rec = recipe(e.rid);
-      if (!rec) return acc;
-      return addMacros(acc, scaleMacros(recipeMacros(rec).per, Number(e.port) || 1));
-    }, zeroMacros());
+    return (entries || []).reduce((acc, e) => addMacros(acc, entryMacros(e)), zeroMacros());
+  }
+
+  function ingredientPlanned(id) {
+    return Object.keys(state.weeks).some(wk => DAYS.some(([dk]) => MEALS.some(([mk]) => {
+      const day = state.weeks[wk][dk];
+      return ((day && day[mk]) || []).some(e => e.ing === id);
+    })));
   }
 
   function dayMacros(weekK, dayKey) {
@@ -362,47 +487,22 @@ const Store = (function () {
 
   /* ---------------- liste de courses ---------------- */
 
+  /* Articles ajoutés à la main, regroupés par rayon. */
   function shoppingList(weekK) {
-    const w = week(weekK);
-    const acc = {};
-
-    DAYS.forEach(([dk]) => MEALS.forEach(([mk]) => {
-      (w[dk][mk] || []).forEach(entry => {
-        const rec = recipe(entry.rid);
-        if (!rec) return;
-        const factor = (Number(entry.port) || 1) / Math.max(1, Number(rec.portions) || 1);
-        (rec.items || []).forEach(item => {
-          const ing = ingredient(item.ing);
-          if (!ing) return;
-          if (!acc[ing.id]) acc[ing.id] = { ing: ing, base: 0, measures: {} };
-          acc[ing.id].base += lineBase(item) * factor;
-          if (item.measure) {
-            acc[ing.id].measures[item.measure] = (acc[ing.id].measures[item.measure] || 0) + 1;
-          }
-        });
-      });
-    }));
-
-    const rows = Object.keys(acc).map(id => {
-      const a = acc[id];
-      let best = null, bestCount = 0;
-      Object.keys(a.measures).forEach(label => {
-        if (a.measures[label] > bestCount) { best = label; bestCount = a.measures[label]; }
-      });
-      return { ing: a.ing, base: a.base, measure: best };
-    });
-
-    // Les articles ajoutés à la main sont rangés avec les autres, dans leur rayon.
     const extras = shoppingState(weekK).extras;
-    const groups = [];
-    SEED_CATEGORIES.forEach(([catKey, label]) => {
-      const items = rows.filter(r => knownCat(r.ing.cat) === catKey)
-                        .sort((a, b) => a.ing.name.localeCompare(b.ing.name, 'fr'));
-      const ex = extras.filter(e => extraCat(e) === catKey)
-                       .sort((a, b) => a.label.localeCompare(b.label, 'fr'));
-      if (items.length || ex.length) groups.push({ cat: catKey, label: label, items: items, extras: ex });
-    });
-    return groups;
+    return SEED_CATEGORIES.map(([catKey, label]) => ({
+      cat: catKey,
+      label: label,
+      extras: extras.filter(e => extraCat(e) === catKey)
+                    .sort((a, b) => a.label.localeCompare(b.label, 'fr'))
+    })).filter(g => g.extras.length);
+  }
+
+  function removeExtra(weekK, id) {
+    const sh = shoppingState(weekK);
+    sh.extras = sh.extras.filter(e => e.id !== id);
+    touchShopping(weekK);
+    save();
   }
 
   // Un rayon inconnu (ancienne sauvegarde, import) tombe dans « Autre » au lieu de disparaître.
@@ -455,7 +555,9 @@ const Store = (function () {
     (a || []).forEach(x => map.set(x.id, x));
     (b || []).forEach(x => {
       const cur = map.get(x.id);
-      if (!cur || (x.up || 0) > (cur.up || 0)) map.set(x.id, x);
+      const d = cur ? (x.up || 0) - (cur.up || 0) : 1;
+      // à date égale, choix arbitraire mais identique sur tous les appareils
+      if (d > 0 || (d === 0 && JSON.stringify(x) > JSON.stringify(cur))) map.set(x.id, x);
     });
     return Array.from(map.values());
   }
@@ -533,7 +635,8 @@ const Store = (function () {
         weeks: weekMeta,
         slots: slotMetaOut,
         shopping: shop.meta,
-        settings: Math.max(lm.settings || 0, rm.settings || 0)
+        settings: Math.max(lm.settings || 0, rm.settings || 0),
+        library: Math.max(lm.library || 0, rm.library || 0)
       }
     };
   }
@@ -587,15 +690,16 @@ const Store = (function () {
     weekKey: weekKey, shiftWeek: shiftWeek, mondayFromKey: mondayFromKey,
     dateOfDay: dateOfDay, todayKeys: todayKeys, emptyWeek: emptyWeek,
     ingredient: ingredient, ingredients: ingredients,
-    recipe: recipe, recipes: recipes,
+    ingredientPlanned: ingredientPlanned,
+    recipe: recipe, recipes: recipes, isBlankRecipe: isBlankRecipe,
     deleteRecipe: deleteRecipe, deleteIngredient: deleteIngredient,
     week: week, hasWeekContent: hasWeekContent, shoppingState: shoppingState,
     touch: touch, touchWeek: touchWeek, touchSlot: touchSlot,
     touchShopping: touchShopping, touchSettings: touchSettings,
     lineBase: lineBase, lineMacros: lineMacros,
-    recipeMacros: recipeMacros, mealMacros: mealMacros, dayMacros: dayMacros,
+    recipeMacros: recipeMacros, entryMacros: entryMacros, mealMacros: mealMacros, dayMacros: dayMacros,
     addMacros: addMacros, zeroMacros: zeroMacros, scaleMacros: scaleMacros,
-    shoppingList: shoppingList, catLabel: catLabel, guessCategory: guessCategory,
+    shoppingList: shoppingList, removeExtra: removeExtra, catLabel: catLabel, guessCategory: guessCategory,
     mergeWith: mergeWith, applyState: applyState, fingerprint: fingerprint,
     exportJSON: exportJSON, importJSON: importJSON, reset: reset
   });

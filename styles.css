@@ -498,6 +498,10 @@ a { color: var(--accent); text-decoration: none; }
   margin: 2px 0 14px;
 }
 
+.goal { margin-top: 10px; }
+.goal-head { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--text-2); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.goal .progress { margin: 0; }
+
 .progress > i { display: block; height: 100%; background: var(--accent); transition: width .2s ease; }
 
 /* ---------------- barre d'onglets ---------------- */

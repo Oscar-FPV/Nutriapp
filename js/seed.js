@@ -74,6 +74,9 @@ const SEED_INGREDIENTS = [
   ['Basilic', 'legumes', 'g', 23, 3.2, 2.7, 0.6, [['botte', 25]]],
   ['Coriandre', 'legumes', 'g', 23, 2.1, 3.7, 0.5, [['botte', 25]]],
   ['Menthe', 'legumes', 'g', 44, 3.8, 8.0, 0.7, [['botte', 25]]],
+  ['Navet', 'legumes', 'g', 28, 0.9, 6.0, 0.1, [['pièce', 120]]],
+  ['Oignon nouveau', 'legumes', 'g', 32, 1.8, 7.3, 0.2, [['pièce', 15]]],
+  ['Pomme de terre grenaille', 'legumes', 'g', 77, 2.0, 17.0, 0.1, [['pièce', 40]]],
 
   // ---------- Boucherie & volaille ----------
   ['Filet de poulet', 'boucherie', 'g', 110, 23.0, 0.0, 1.5, [['filet', 150]]],
@@ -93,6 +96,11 @@ const SEED_INGREDIENTS = [
   ['Magret de canard', 'boucherie', 'g', 200, 19.0, 0.0, 14.0, [['pièce', 350]]],
   ['Chorizo', 'boucherie', 'g', 400, 24.0, 2.0, 33.0, [['tranche', 8]]],
   ['Bacon', 'boucherie', 'g', 300, 18.0, 1.0, 25.0, [['tranche', 20]]],
+  ['Merguez', 'boucherie', 'g', 290, 15.0, 1.0, 25.0, [['pièce', 55]]],
+  ['Veau à blanquette', 'boucherie', 'g', 140, 20.0, 0.0, 6.5, []],
+  ['Paupiette de veau', 'boucherie', 'g', 180, 17.0, 3.0, 11.0, [['pièce', 140]]],
+  ['Bœuf à tartare', 'boucherie', 'g', 125, 22.0, 0.0, 4.0, []],
+  ['Jambon cru', 'boucherie', 'g', 240, 26.0, 0.5, 15.0, [['tranche', 15]]],
 
   // ---------- Poissonnerie ----------
   ['Filet de saumon', 'poisson', 'g', 200, 20.0, 0.0, 13.0, [['pavé', 130]]],
@@ -106,6 +114,7 @@ const SEED_INGREDIENTS = [
   ['Truite', 'poisson', 'g', 140, 20.0, 0.0, 6.0, [['filet', 120]]],
   ['Moules', 'poisson', 'g', 86, 12.0, 4.0, 2.0, []],
   ['Noix de Saint-Jacques', 'poisson', 'g', 90, 17.0, 2.0, 1.0, [['pièce', 20]]],
+  ['Anchois à l\'huile', 'poisson', 'g', 200, 25.0, 0.0, 11.0, [['filet', 4]]],
 
   // ---------- Crèmerie & œufs ----------
   ['Œuf', 'cremerie', 'g', 143, 12.6, 0.7, 9.5, [['pièce', 55]]],
@@ -126,6 +135,8 @@ const SEED_INGREDIENTS = [
   ['Bûche de chèvre', 'cremerie', 'g', 300, 18.0, 2.0, 25.0, [['rondelle', 25]]],
   ['Camembert', 'cremerie', 'g', 300, 20.0, 0.5, 24.0, [['pièce', 250]]],
   ['Ricotta', 'cremerie', 'g', 150, 9.0, 3.0, 11.0, [['pot', 250]]],
+  ['Burrata', 'cremerie', 'g', 250, 12.0, 2.0, 22.0, [['pièce', 125]]],
+  ['Fromage à raclette', 'cremerie', 'g', 350, 23.0, 1.0, 28.0, [['tranche', 25]]],
 
   // ---------- Féculents & céréales ----------
   ['Riz basmati (cru)', 'feculents', 'g', 350, 7.5, 78.0, 0.6, []],
@@ -144,6 +155,10 @@ const SEED_INGREDIENTS = [
   ['Nouilles chinoises', 'feculents', 'g', 350, 11.0, 70.0, 1.5, []],
   ['Gnocchi', 'feculents', 'g', 170, 4.0, 33.0, 1.5, [['paquet', 400]]],
   ['Muesli', 'feculents', 'g', 400, 10.0, 60.0, 12.0, [['bol', 60]]],
+  ['Riz arborio (cru)', 'feculents', 'g', 350, 7.0, 78.0, 0.6, []],
+  ['Riz à sushi (cru)', 'feculents', 'g', 350, 6.5, 79.0, 0.5, []],
+  ['Plaques à lasagnes', 'feculents', 'g', 355, 12.0, 71.0, 1.5, [['plaque', 18]]],
+  ['Farine de sarrasin', 'feculents', 'g', 345, 11.0, 69.0, 2.5, [['c. à s.', 10]]],
 
   // ---------- Boulangerie ----------
   ['Pain de mie', 'boulangerie', 'g', 270, 8.0, 48.0, 4.0, [['tranche', 30]]],
@@ -153,6 +168,10 @@ const SEED_INGREDIENTS = [
   ['Biscotte', 'boulangerie', 'g', 400, 11.0, 75.0, 6.0, [['pièce', 8]]],
   ['Pâte brisée', 'boulangerie', 'g', 380, 6.0, 40.0, 22.0, [['rouleau', 230]]],
   ['Pâte feuilletée', 'boulangerie', 'g', 400, 6.0, 40.0, 25.0, [['rouleau', 230]]],
+  ['Pâte à pizza', 'boulangerie', 'g', 270, 8.0, 48.0, 4.5, [['rouleau', 260]]],
+  ['Pain de campagne', 'boulangerie', 'g', 250, 8.5, 49.0, 1.5, [['tranche', 50]]],
+  ['Feuille de brick', 'boulangerie', 'g', 320, 9.0, 62.0, 3.0, [['feuille', 17]]],
+  ['Chapelure', 'boulangerie', 'g', 370, 12.0, 72.0, 3.0, [['c. à s.', 8]]],
 
   // ---------- Épicerie salée ----------
   ['Huile d\'olive', 'epicerie', 'ml', 900, 0.0, 0.0, 100.0, [['c. à s.', 10], ['c. à c.', 5], ['filet', 5]]],
@@ -168,6 +187,10 @@ const SEED_INGREDIENTS = [
   ['Noix', 'epicerie', 'g', 690, 15.0, 7.0, 65.0, [['poignée', 30]]],
   ['Noix de cajou', 'epicerie', 'g', 570, 18.0, 27.0, 44.0, [['poignée', 30]]],
   ['Graines de courge', 'epicerie', 'g', 560, 30.0, 11.0, 49.0, [['c. à s.', 10]]],
+  ['Huile de sésame', 'epicerie', 'ml', 900, 0.0, 0.0, 100.0, [['c. à s.', 10]]],
+  ['Pesto', 'epicerie', 'g', 450, 5.0, 6.0, 45.0, [['c. à s.', 15]]],
+  ['Câpres', 'epicerie', 'g', 25, 2.0, 2.0, 0.5, [['c. à s.', 10]]],
+  ['Feuille de nori', 'epicerie', 'g', 300, 35.0, 5.0, 3.0, [['feuille', 3]]],
 
   // ---------- Condiments & épices ----------
   ['Vinaigre balsamique', 'condiments', 'ml', 90, 0.5, 17.0, 0.0, [['c. à s.', 15]]],
@@ -182,6 +205,12 @@ const SEED_INGREDIENTS = [
   ['Cumin', 'condiments', 'g', 375, 18.0, 44.0, 22.0, [['c. à c.', 3]]],
   ['Curcuma', 'condiments', 'g', 310, 8.0, 45.0, 10.0, [['c. à c.', 3]]],
   ['Herbes de Provence', 'condiments', 'g', 270, 10.0, 40.0, 6.0, [['c. à c.', 2]]],
+  ['Ras el hanout', 'condiments', 'g', 300, 11.0, 40.0, 10.0, [['c. à c.', 3]]],
+  ['Cannelle', 'condiments', 'g', 250, 4.0, 28.0, 1.2, [['c. à c.', 3]]],
+  ['Noix de muscade', 'condiments', 'g', 525, 6.0, 29.0, 36.0, [['c. à c.', 2]]],
+  ['Bouquet garni', 'condiments', 'g', 0, 0.0, 0.0, 0.0, [['pièce', 5]]],
+  ['Vinaigre de riz', 'condiments', 'ml', 20, 0.0, 1.0, 0.0, [['c. à s.', 15]]],
+  ['Sauce Worcestershire', 'condiments', 'ml', 80, 0.0, 19.0, 0.0, [['c. à c.', 5]]],
 
   // ---------- Épicerie sucrée ----------
   ['Sucre', 'sucre', 'g', 400, 0.0, 100.0, 0.0, [['c. à s.', 15]]],
@@ -198,5 +227,6 @@ const SEED_INGREDIENTS = [
 
   // ---------- Boissons ----------
   ['Jus d\'orange', 'boissons', 'ml', 45, 0.7, 10.0, 0.1, [['verre', 200]]],
-  ['Vin blanc sec', 'boissons', 'ml', 82, 0.1, 2.6, 0.0, [['verre', 100]]]
+  ['Vin blanc sec', 'boissons', 'ml', 82, 0.1, 2.6, 0.0, [['verre', 100]]],
+  ['Vin rouge', 'boissons', 'ml', 85, 0.1, 2.6, 0.0, [['verre', 100]]]
 ];

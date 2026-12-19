@@ -117,7 +117,9 @@ const Sync = (function () {
   async function run(manual) {
     if (!cfg.token || !cfg.gistId) return false;
     if (running) { pending = true; return false; }
-    if (!manual && cfg.lastSyncAt && Date.now() - cfg.lastSyncAt < 2000) return false;
+    // Trop tôt après la précédente : on reporte au lieu d'abandonner, sinon une
+    // modification faite pendant une synchro ne serait pas envoyée.
+    if (!manual && cfg.lastSyncAt && Date.now() - cfg.lastSyncAt < 2000) { schedule(); return false; }
 
     running = true;
     setStatus('syncing');

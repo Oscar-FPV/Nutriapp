@@ -3,13 +3,14 @@
    mise à jour en arrière-plan pour la prochaine ouverture.
    Après avoir modifié un fichier, incrémente CACHE pour forcer le rafraîchissement. */
 
-const CACHE = 'nutri-v4';
+const CACHE = 'nutri-v7';
 
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './js/seed.js',
+  './js/recipes.js',
   './js/store.js',
   './js/sync.js',
   './js/app.js',
